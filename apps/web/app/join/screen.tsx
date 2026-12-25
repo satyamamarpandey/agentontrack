@@ -6,6 +6,7 @@ import { Icon } from '../ui/icons';
 import { BASE_PATH, loadAccounts, SIGNED_IN_FLAG } from '../../lib/accounts-config';
 import type { Access } from '../../lib/accounts';
 import { SignInPanel, type Api } from '../sign-in/panel';
+import { PhoneLinkCard } from '../phone-link-card';
 
 type Stage =
   | { kind: 'loading' }
@@ -24,9 +25,11 @@ export function JoinScreen() {
   const [stage, setStage] = useState<Stage>({ kind: 'loading' });
   const [api, setApi] = useState<Api | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uid, setUid] = useState('');
 
   const proceed = async (a: Api, user: User | null, access?: Access) => {
     if (!user) { setStage({ kind: 'sign-in' }); return; }
+    setUid(user.uid);
     const acc = access ?? await a.access();
     if (acc.member === 'active') { setStage({ kind: 'member' }); return; }
     if (!user.emailVerified) { setStage({ kind: 'verify', user, sent: false, note: '' }); return; }
@@ -64,17 +67,19 @@ export function JoinScreen() {
         <div className="stack" data-testid="join-done">
           <p className="badge good" style={{ alignSelf: 'flex-start' }}><Icon name="check" size={14} />You are in</p>
           <h2>Welcome to the early access group.</h2>
-          <p>Your account is active. Four steps from here:</p>
+          <p>Your account is active. Five steps from here:</p>
           <ol>
             <li>Make sure an AI agent such as Claude Code or Codex is installed and logged in on your computer. AgentOnTrack supervises one; it does not provide one.</li>
             <li><Link href="/install">Install the desktop preview</Link> with the command for your system on the install page. Downloading the ZIP by itself does not install it. No administrator rights are needed.</li>
             <li>Run <code>agentontrack setup</code> in a project folder to connect your Claude Code or Codex, then <code>agentontrack dashboard --allow-public-site</code> to use the dashboard from this site.</li>
+            <li>Control it from your phone: your personal phone link is just below and on <Link href="/account">your account page</Link>. Phone control is experimental.</li>
             <li>Tell the maintainer what you find on the <Link href="/feedback">feedback page</Link>: bugs, ideas, and what felt wrong.</li>
           </ol>
+          {uid ? <PhoneLinkCard uid={uid} /> : null}
           <div className="row"><Link className="btn primary" href="/install">Install AgentOnTrack<Icon name="arrow-right" size={16} data-nudge="" /></Link><Link className="btn" href="/account">Your account</Link></div>
         </div>
       );
-      case 'member': return <div className="stack" data-testid="join-member"><h2>You already have access</h2><p>This account is an active early-access member, so the invitation is not needed.</p><div className="row"><Link className="btn primary" href="/install">Install</Link><Link className="btn" href="/account">Your account</Link></div></div>;
+      case 'member': return <div className="stack" data-testid="join-member"><h2>You already have access</h2><p>This account is an active early-access member, so the invitation is not needed.</p>{uid ? <PhoneLinkCard uid={uid} /> : null}<div className="row"><Link className="btn primary" href="/install">Install</Link><Link className="btn" href="/account">Your account</Link></div></div>;
       case 'error': return (
         <div className="stack" data-testid="join-error">
           <h2>This invitation could not be used</h2>

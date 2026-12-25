@@ -115,7 +115,13 @@ export function decide(state: ProjectState, task: Task | null, req: ActionReques
     if (state.policy.denied.includes(effect.kind)) { verdict('deny', `${effect.kind} is denied by policy v${state.policyVersion}`); continue; }
     if (features.goalBinding && goal?.prohibit.includes(effect.kind)) { verdict('deny', `${effect.kind} is prohibited by goal v${goal.version}`); continue; }
 
-    const needs = state.policy.approvalRequired.includes(effect.kind) || scopeIssue !== null || (effect.kind === 'exec.opaque' && state.policy.opaqueExec === 'approval' && !state.policy.opaqueAllow.includes(allowKey(effect.target)) && !(task?.criteria ?? []).some((c) => c.command && allowKey(c.command) === allowKey(effect.target)));
+    // Codex: an effect AgentOnTrack cannot see inside is never allowed automatically, whatever the profile says. A shell command it cannot read is held for a human approval bound to
+    // that exact command. A tool that is not a plain shell command or file patch (an MCP call, a REPL, an unknown tool) has nothing an approval could be scoped to, so it is denied.
+    const codexStrict = req.runtime === 'codex';
+    if (codexStrict && (effect.kind === 'mcp.call' || (effect.kind === 'exec.opaque' && req.tool !== 'shell'))) {
+      verdict('deny', `Codex tool "${req.tool}" runs outside what AgentOnTrack can observe or scope, so it is never run automatically`); continue;
+    }
+    const needs = state.policy.approvalRequired.includes(effect.kind) || scopeIssue !== null || (effect.kind === 'exec.opaque' && (state.policy.opaqueExec === 'approval' || codexStrict) &&!state.policy.opaqueAllow.includes(allowKey(effect.target)) && !(task?.criteria ?? []).some((c) => c.command && allowKey(c.command) === allowKey(effect.target)));
     if (!needs) { verdict('allow', 'no rule requires approval'); continue; }
     const why = scopeIssue ?? `${effect.kind} requires human approval`;
     if (features.goalBinding && !task) { verdict('deny', `${why}; no active task, so no approval can be bound. Create and activate a task`); continue; }

@@ -65,7 +65,9 @@ function lex(command: string): { segments: Segment[]; substitution: boolean } {
     if (quote) {
       text += c;
       if (c === quote) quote = null;
-      else if (c === '\\' && quote === '"' && i + 1 < command.length) { cur += command[++i]; text += command[i]; }
+      // Inside double quotes a backslash is an escape only before $ ` " \ or a newline (POSIX). Before anything else it is a literal backslash: a Windows path such as
+      // "C:\Windows\System32\...\powershell.exe" must stay a path, or the program is not recognised and the command would pass as opaque.
+      else if (c === '\\' && quote === '"' && i + 1 < command.length && '$`"\\\n'.includes(command[i + 1]!)) { cur += command[++i]; text += command[i]; }
       else {
         if (quote === '"' && (c === '`' || (c === '$' && command[i + 1] === '('))) substitution = true;
         cur += c;
@@ -73,6 +75,8 @@ function lex(command: string): { segments: Segment[]; substitution: boolean } {
       continue;
     }
     if (c === "'" || c === '"') { quote = c; has = true; text += c; continue; }
+    // A token that begins as a Windows drive path (C:\...) keeps its backslashes: they are separators, not escapes.
+    if (c === '\\' && /^[A-Za-z]:/.test(cur)) { cur += c; has = true; text += c; continue; }
     if (c === '\\' && i + 1 < command.length && command[i + 1] !== '\n') {
       cur += command[++i]; has = true; text += c + command[i];
       continue;
@@ -220,10 +224,15 @@ function classifySegment(seg: Segment, cwdPrefix: string, out: Effect[]): boolea
     case 'rm': case 'del': case 'erase': case 'rmdir': case 'rd': case 'remove-item': case 'unlink': {
       const recursive = f.some((x) => /^-[a-z]*r/i.test(x) || /^--recursive$/i.test(x) || /^-recurse$/i.test(x) || /^\/s$/i.test(x)) || cmd === 'rmdir' || cmd === 'rd';
       for (const p of a) addPath(recursive ? 'fs.delete.recursive' : 'fs.delete', p);
+      // No path to read (the target comes from a pipeline or from somewhere this cannot see): an unknown target is never a harmless read.
+      const pf = rest.findIndex((x) => /^-(path|literalpath)$/i.test(x));
+      if (pf >= 0 && rest[pf + 1] && !a.includes(rest[pf + 1]!)) addPath(recursive ? 'fs.delete.recursive' : 'fs.delete', rest[pf + 1]!);
+      else if (!a.length) { add('exec.opaque'); return true; }
       return opaque;
     }
     case 'mv': case 'move': case 'move-item': case 'ren': case 'rename-item':
       for (const p of a) addPath('fs.write', p);
+      if (!a.length) { add('exec.opaque'); return true; }
       return opaque;
     case 'cp': case 'copy': case 'copy-item': case 'ln': case 'rsync': {
       const last = a[a.length - 1];

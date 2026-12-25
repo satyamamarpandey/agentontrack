@@ -556,6 +556,8 @@ export * from './codex-exec.js';
 export * from './codex-appserver.js';
 export * from './auth-mode.js';
 export * from './proctree.js';
+export * from './win-launch.js';
+export * from './codex-tools.js';
 
 /**
  * A worktree is a separate folder, so an agent started there does not see the project's untracked hook settings. This copies the project's AgentOnTrack

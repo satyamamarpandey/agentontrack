@@ -67,7 +67,7 @@ export const test = base.extend<{ env: Env; fakeAgent: boolean }>({
     };
     await use(env);
     await c.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 }); // Windows can hold a folder for a moment after a process is killed
   },
 });
 

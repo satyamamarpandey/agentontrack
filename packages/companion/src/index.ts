@@ -3,10 +3,10 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { homedir, hostname } from 'node:os';
+import { homedir, hostname, tmpdir } from 'node:os';
 import { basename, dirname, extname, relative, sep, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { failoverOptions, runtimeFacts, coverageFor, PROVIDERS, providerInstalled, hooksInstalled, hookSelfTest, agentEnv, killTree, apiKeyVarsPresent, classifyClaudeMethod, classifyCodexStatus, mayStartUnder, adoptHookTrust, creditGuard, classifyModelBilling, type AuthMode, buildCodexExecArgs, mirrorHooksToWorktree, CodexAppServer, mapCodexTool, parseCodexLine, LineSplitter, codexUsageRecord, installHooks, probeLocalModel, uninstallHooks, discoverModels, describeAgents, type InitReport, type Seen } from '@agentontrack/adapters';
+import { checkCodexTools, codexToolsRefusal, type CodexToolsCheck, launchCommand, failoverOptions, runtimeFacts, coverageFor, PROVIDERS, providerInstalled, hooksInstalled, hookSelfTest, agentEnv, killTree, apiKeyVarsPresent, classifyClaudeMethod, classifyCodexStatus, mayStartUnder, adoptHookTrust, creditGuard, classifyModelBilling, type AuthMode, buildCodexExecArgs, mirrorHooksToWorktree, CodexAppServer, mapCodexTool, parseCodexLine, LineSplitter, codexUsageRecord, installHooks, probeLocalModel, uninstallHooks, discoverModels, describeAgents, type InitReport, type Seen } from '@agentontrack/adapters';
 import { newPipeline, parsePipeline, authorizeStage, startStage, finishStage, PipelineError, PIPELINE_STAGES, CLAUDE_ROLE_SUGGESTIONS, unattendedChainAllowed, summary as pipelineSummary, type Pipeline } from '@agentontrack/core';
 import { cleanRelative } from '@agentontrack/core';
 import { isProviderSessionId, newSessionId, projectSessions, searchSessions, type SessionView } from '@agentontrack/core';
@@ -47,6 +47,8 @@ export interface CompanionOptions {
   claudeCommand?: string[];
   /** Same, for Codex. */
   codexCommand?: string[];
+  /** Test-only: replaces the check of which MCP tools Codex has. Production asks Codex itself. */
+  codexTools?: () => Promise<CodexToolsCheck>;
   /** `app-server` (default): approvals are answered by AgentOnTrack at the moment Codex asks. `exec`: the older non-interactive mode, gated by hooks only. */
   codexMode?: 'app-server' | 'exec';
   /** Test seams for how long an approval is waited for. */
@@ -263,7 +265,52 @@ function cachedVersion(key: string, probe: () => string | null, refresh?: () => 
 /** A program's first `--version` line (or null when it is not installed), through the cache. */
 const programVersion = (cmd: string, args: string[] = ['--version']) => cachedVersion(cmd, () => detectVersionArgs(cmd, args), () => probeAsync(cmd, args, 8000, firstLine));
 /** Claude Code's own `auth status` JSON, through the cache: one process at most per minute, never a credential file. */
-const cachedClaudeAuth = () => parseClaudeAuth(cachedVersion('claude-auth-json', claudeAuthRaw, () => probeAsync('claude', ['auth', 'status'], 10_000, (out) => out.slice(0, 2000) || null)));
+const claudeAuthAsync = () => probeAsync('claude', ['auth', 'status'], 10_000, (out) => out.slice(0, 2000) || null);
+const codexLoginAsync = () => probeAsync('codex', ['login', 'status'], 10_000, (out, err) => `${out}${err}`.trim().slice(0, 200) || null);
+const cachedClaudeAuth = () => parseClaudeAuth(cachedVersion('claude-auth-json', claudeAuthRaw, claudeAuthAsync));
+
+/**
+ * The first answers, asked for side by side and without blocking. A page's first request used to run these one after another in the only
+ * thread, so every other request waited for them (over five seconds on a busy computer) and a newly paired page sat on "Connecting…".
+ */
+let warming: Promise<void> | null = null;
+function warmProbes(): Promise<void> {
+  const ask = async (key: string, probe: () => Promise<string | null>): Promise<string | null> => {
+    const hit = seenCache.get(key);
+    if (hit) return hit.v;
+    const v = await probe();
+    if (!seenCache.has(key)) seenCache.set(key, { at: Date.now(), v });
+    return v;
+  };
+  const program = (cmd: string, args: string[] = ['--version']) => ask(cmd, () => probeAsync(cmd, args, 8000, firstLine));
+  warming ??= Promise.all([
+    program('claude').then((v) => (v ? ask('claude-auth-json', claudeAuthAsync) : null)),
+    program('codex').then((v) => (v ? ask('codex-login', codexLoginAsync) : null)),
+    program('hermes'),
+    ...Object.values(PROVIDERS).map((a) => program(a.bin, a.versionArgs)),
+  ]).then(() => undefined).finally(() => { warming = null; });
+  return warming;
+}
+
+/**
+ * Which MCP tools Codex has, and whether every one that can act outside the approval gate can be switched off for a run. Remembered for five minutes and refreshed in the
+ * background; until the first answer arrives Codex is NOT startable. A run is refused, never started on a guess.
+ */
+let codexToolsCache: { at: number; value: CodexToolsCheck } | null = null;
+let codexToolsBusy = false;
+let codexToolsProbe: () => Promise<CodexToolsCheck> = () => checkCodexTools(['codex']);
+let codexToolsInjected = false;
+const CODEX_TOOLS_TTL_MS = 5 * 60_000;
+function codexToolsState(skip: boolean): { ok: boolean; overrides: string[]; reason: string | null } {
+  if (skip && !codexToolsInjected) return { ok: true, overrides: [], reason: null };
+  if ((!codexToolsCache || Date.now() - codexToolsCache.at > CODEX_TOOLS_TTL_MS) && !codexToolsBusy) {
+    codexToolsBusy = true;
+    codexToolsProbe().then((value) => { codexToolsCache = { at: Date.now(), value }; }, (e) => { codexToolsCache = { at: Date.now(), value: { overrides: [], blocked: [], failed: String((e as Error)?.message ?? e).slice(0, 200) } }; }).finally(() => { codexToolsBusy = false; });
+  }
+  if (!codexToolsCache) return { ok: false, overrides: [], reason: 'Checking which tools Codex can use without asking. Try again in a few seconds.' };
+  const why = codexToolsRefusal(codexToolsCache.value);
+  return why ? { ok: false, overrides: [], reason: why } : { ok: true, overrides: codexToolsCache.value.overrides, reason: null };
+}
 
 /** Every agent this computer knows about, and whether the product can really start it. With no project given, nothing is claimed startable. */
 function runtimeList(root: string | undefined, claudeOverride = false, codexOverride = false): { id: string; name: string; installed: boolean; authenticated: boolean | null; canStart: boolean; authMode: AuthMode; apiKeyVarsInEnvironment: string[]; how: string | null; reason: string | null }[] {
@@ -277,11 +324,12 @@ function runtimeList(root: string | undefined, claudeOverride = false, codexOver
   const keyVars = apiKeyVarsPresent(process.env);
   const codexInstalled = codexOverride || !!version('codex');
   const codexHooked = root ? hooksInstalled('codex', root) : false;
-  const codexText = codexOverride || !codexInstalled ? null : cachedVersion('codex-login', codexLoginText, () => probeAsync('codex', ['login', 'status'], 10_000, (out, err) => `${out}${err}`.trim().slice(0, 200) || null));
+  const codexText = codexOverride || !codexInstalled ? null : cachedVersion('codex-login', codexLoginText, codexLoginAsync);
   const codexMode: AuthMode = classifyCodexStatus(codexText);
+  const codexTools = codexInstalled && codexHooked ? codexToolsState(codexOverride) : { ok: true, overrides: [] as string[], reason: null as string | null };
   return [
     { id: 'claude-code', name: 'Claude Code', installed: claudeInstalled, authenticated: claudeAuthed, authMode: claudeMode, apiKeyVarsInEnvironment: keyVars, canStart: claudeInstalled && claudeHooked, how: 'claude -p, started by AgentOnTrack in this project, with its hooks reporting here', reason: !claudeInstalled ? 'Claude Code is not installed on this computer.' : !root ? 'Open a project to see whether it can start there.' : !claudeHooked ? 'Connect Claude Code to this project first, so its hooks are in place.' : null },
-    { id: 'codex', name: 'Codex', installed: codexInstalled, authenticated: codexOverride || !codexInstalled ? null : codexText !== null, authMode: codexMode, apiKeyVarsInEnvironment: keyVars, canStart: codexInstalled && codexHooked, how: 'codex exec --json, started by AgentOnTrack in this project. It starts only after its hook program refuses a test request, because Codex runs actions if the hook is missing', reason: !codexInstalled ? 'Codex is not installed on this computer.' : !root ? 'Open a project to see whether it can start there.' : !codexHooked ? 'Connect Codex to this project first, so its hooks are in place.' : null },
+    { id: 'codex', name: 'Codex', installed: codexInstalled, authenticated: codexOverride || !codexInstalled ? null : codexText !== null, authMode: codexMode, apiKeyVarsInEnvironment: keyVars, canStart: codexInstalled && codexHooked && codexTools.ok, how: 'codex exec --json, started by AgentOnTrack in this project. It starts only after its hook program refuses a test request, because Codex runs actions if the hook is missing', reason: !codexInstalled ? 'Codex is not installed on this computer.' : !root ? 'Open a project to see whether it can start there.' : !codexHooked ? 'Connect Codex to this project first, so its hooks are in place.' : codexTools.reason },
     { id: 'hermes', name: 'Hermes', installed: !!version('hermes'), authenticated: null, authMode: 'unknown' as AuthMode, apiKeyVarsInEnvironment: keyVars, canStart: false, how: null, reason: terminal('Hermes') },
     ...Object.values(PROVIDERS).map((a) => ({ id: a.id, name: a.name, installed: !!version(a.bin, a.versionArgs), authenticated: null, authMode: 'unknown' as AuthMode, apiKeyVarsInEnvironment: keyVars, canStart: false, how: null, reason: terminal(a.name) })),
   ];
@@ -306,6 +354,10 @@ function claudeAuthRaw(): string | null {
 }
 
 export async function startCompanion(opts: CompanionOptions = {}): Promise<Companion> {
+  // A new companion asks again: what Codex can reach may have changed, and one companion's answer must never stand in for another's.
+  codexToolsCache = null;
+  codexToolsProbe = opts.codexTools ?? (() => checkCodexTools(['codex']));
+  codexToolsInjected = !!opts.codexTools;
   // Optional settings. Values stay in this object: they are never put in process.env, logged or returned by an API. See packages/core/src/envfile.ts.
   const envCfg = loadEnvFile(opts.envFile === undefined ? findEnvFile() : opts.envFile);
   const paidApi = opts.allowPaidApi ?? envCfg.allowPaidApi;
@@ -322,6 +374,8 @@ export async function startCompanion(opts: CompanionOptions = {}): Promise<Compa
   const streams = new Set<NodeJS.Timeout>();
   let code: { value: string; expires: number; failures: number } | null = null;
   let port = 0;
+  /** Set when close() begins. A request still in flight must not open a project (and its database) after the projects were closed: that handle would outlive the companion and lock the folder. */
+  let closing = false;
 
   const register = registerProject;
   if (opts.root) register(opts.root);
@@ -329,6 +383,7 @@ export async function startCompanion(opts: CompanionOptions = {}): Promise<Compa
   /** The hook command this companion writes when the person presses Connect. */
   const ownHookCommand = () => opts.selfCommand ?? `"${process.execPath.replace(/\\/g, '/')}" "${resolve(here, '..', '..', 'cli', 'dist', 'index.js').replace(/\\/g, '/')}"`;
   const projectFor = (id: string | null): { entry: Registered; p: Project } => {
+    if (closing) throw new HttpError(503, 'AgentOnTrack is shutting down.');
     const reg = loadRegistry();
     const entry = id ? reg.find((r) => r.id === id) : reg[0];
     if (!entry) throw new HttpError(404, 'No such project');
@@ -458,14 +513,18 @@ export async function startCompanion(opts: CompanionOptions = {}): Promise<Compa
   /** Codex model/list is read-only. Probe only after the local Codex login is recognized, cache for five minutes,
    * and never infer subscription entitlement from a bundled/cached catalog. No thread or inference is started. */
   let codexCatalogCache: { root: string; at: number; models: string[] } | null = null;
+  /** The catalog helper while it runs. Ending the companion ends it too, so no Codex process is left holding the project folder. */
+  let catalogServer: CodexAppServer | null = null;
   const codexCatalog = async (root: string): Promise<string[]> => {
     const runtime = runtimeList(root, !!opts.claudeCommand, !!opts.codexCommand).find((r) => r.id === 'codex');
     if (!runtime?.installed || runtime.authenticated !== true) return [];
     if (codexCatalogCache && codexCatalogCache.root === root && Date.now() - codexCatalogCache.at < 300_000) return codexCatalogCache.models;
     const server = new CodexAppServer({
-      command: opts.codexCommand ?? ['codex'], cwd: root, env: agentEnv(process.env, paidApi), rpcTimeoutMs: 5_000,
+      // Listing models needs no project, so the helper runs in the OS temp folder: it must never hold, or let Codex's sandbox touch, a person's project folder just to fill a dropdown.
+      command: opts.codexCommand ?? ['codex'], cwd: tmpdir(), env: agentEnv(process.env, paidApi), rpcTimeoutMs: 5_000,
       onApproval: async () => 'decline', onEvent: () => {},
     });
+    catalogServer = server;
     try {
       const models = await server.listModels();
       codexCatalogCache = { root, at: Date.now(), models };
@@ -474,7 +533,7 @@ export async function startCompanion(opts: CompanionOptions = {}): Promise<Compa
       // This is optional discovery: never launch an inference task or claim that a failed catalog proves no access.
       codexCatalogCache = { root, at: Date.now(), models: [] };
       return [];
-    } finally { server.kill(); }
+    } finally { server.kill(); if (catalogServer === server) catalogServer = null; }
   };
   const reportedCommands = (agent: string): string[] | null => { const last = inits.filter((x) => x.agent === agent).at(-1); return last ? last.commands : null; };
   const waitFor = async (run: Run, me: Sequence, pollMs: number) => {
@@ -945,16 +1004,22 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
   /** Codex through `codex exec --json`. Refused unless its hook program is proven to refuse a test request, since Codex runs actions when the hook is missing. */
   const startCodexRun = (entry: Registered, p: Project, input: z.infer<typeof RunInput>, meta?: { planId?: string; phaseId?: string; source?: string }, resumeSessionId?: string): Run => {
     if (!opts.codexCommand) { const g = mayStartUnder(classifyCodexStatus(cachedVersion('codex-login', codexLoginText)), paidApi); if (!g.ok) throw new HttpError(409, g.reason); }
+    const codexTools = hooksInstalled('codex', entry.root) ? codexToolsState(!!opts.codexCommand) : { ok: true, overrides: [] as string[], reason: null as string | null }; // without hooks the clearer refusal below comes first
+    if (!codexTools.ok) throw new HttpError(409, codexTools.reason ?? 'Codex cannot be started here.');
     if (input.worktreeId) throw new HttpError(409, 'A Codex run in a worktree needs the app-server mode.');
     if (input.policy === 'read-only' && resumeSessionId) throw new HttpError(409, 'A read-only policy cannot be enforced when resuming a Codex session through `codex exec`, which takes no sandbox flag on resume. Use the app-server mode, or start a new session.');
     if (!hooksInstalled('codex', entry.root)) throw new HttpError(409, 'Connect Codex to this project first, so its hooks are in place');
     const st = hookSelfTest('codex', entry.root);
     if (!st.ok) throw new HttpError(409, `Codex was not started: ${st.detail}. ${st.fix ?? ''}`.trim());
     try { checkSlashCommand(input.prompt, reportedCommands('codex')); } catch (err) { if (err instanceof CommandRefused) throw new HttpError(409, err.message); throw err; }
-    const [cmd, ...pre] = opts.codexCommand ?? ['codex'];
+    const [cmd, ...pre0] = opts.codexCommand ?? ['codex'];
+    const pre = [...pre0, ...codexTools.overrides];
     const att = attachmentsFor(p, input.attachments);
     const args = [...pre, ...buildCodexExecArgs({ prompt: input.prompt + attachmentNote(att), model: input.model, images: att.filter((a) => a.kind === 'image').map((a) => a.path), ...(input.policy === 'read-only' ? { sandbox: 'read-only' } : {}), ...(resumeSessionId ? { resumeSessionId } : {}) })];
-    const child = spawn(cmd!, args, { cwd: entry.root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...agentEnv(process.env, paidApi), ...envCfg.keysFor('codex') } });
+    const codexEnv = { ...agentEnv(process.env, paidApi), ...envCfg.keysFor('codex') };
+    let launch: { command: string; args: string[] };
+    try { launch = launchCommand(cmd!, args, codexEnv); } catch (err) { throw new HttpError(409, err instanceof Error ? err.message : 'Codex cannot be started here.'); }
+    const child = spawn(launch.command, launch.args, { cwd: entry.root, stdio: ['ignore', 'pipe', 'pipe'], env: codexEnv });
     const run: Run = { id: `run_${randomBytes(5).toString('hex')}`, project: entry.id, child, started: Date.now(), events: newRunLines(), status: 'running' };
     runs.set(run.id, run);
     p.store.append({ type: 'run.started', actor: { kind: 'human' }, payload: { id: run.id, runtime: 'codex', model: input.model, ...(resumeSessionId ? { resumedSession: resumeSessionId } : {}), ...(meta?.planId ? { planId: meta.planId, phaseId: meta.phaseId } : {}), ...(meta?.source ? { source: meta.source } : {}), promptSha256: hash(input.prompt), ...(input.policy !== 'standard' ? { policy: input.policy } : {}), costLimit: 'not enforceable: Codex has no spend cap flag, so only the time and turn of this one run bound it' } });
@@ -1012,6 +1077,8 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
    */
   const startCodexAppServerRun = (entry: Registered, p: Project, input: z.infer<typeof RunInput>, meta?: { planId?: string; phaseId?: string; source?: string }, resumeSessionId?: string): Run => {
     if (!opts.codexCommand) { const g = mayStartUnder(classifyCodexStatus(cachedVersion('codex-login', codexLoginText)), paidApi); if (!g.ok) throw new HttpError(409, g.reason); }
+    const codexTools = hooksInstalled('codex', entry.root) ? codexToolsState(!!opts.codexCommand) : { ok: true, overrides: [] as string[], reason: null as string | null }; // without hooks the clearer refusal below comes first
+    if (!codexTools.ok) throw new HttpError(409, codexTools.reason ?? 'Codex cannot be started here.');
     // Hooks stay a requirement: the approval channel is a second gate, and a Codex that reaches an unlisted tool must still meet the first.
     if (!hooksInstalled('codex', entry.root)) throw new HttpError(409, 'Connect Codex to this project first, so its hooks are in place');
     const st = hookSelfTest('codex', entry.root);
@@ -1027,10 +1094,13 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     let unresolvedFailure = null as { code: number | null } | null;
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const adjudicate = async (r: { kind: 'command' | 'file'; command?: string; cwd?: string; paths?: string[] }): Promise<'accept' | 'decline'> => {
+      // Fail closed: a file change with no known files cannot be checked, and "unknown" must never fall through to the opaque-execution rule, which the standard profile allows.
+      if (r.kind === 'file' && !(r.paths ?? []).length) { run.events.push('[declined] a file change whose files are unknown'); return 'decline'; }
       const mapped = r.kind === 'command' ? mapCodexTool('shell', { command: r.command }) : { effects: (r.paths ?? []).map((path) => ({ kind: 'fs.write' as const, target: path })), opaque: !(r.paths ?? []).length, coverage: 'enforced' as const };
-      const effects = mapped.effects.length ? mapped.effects : [{ kind: 'exec.opaque' as const, target: 'codex' }];
+      // A command the classifier proves is a plain read has no effects and is not opaque: it stays that way. Anything it could not read is opaque, and for Codex that is held for a human.
+      const effects = mapped.effects.length || !mapped.opaque ? mapped.effects : [{ kind: 'exec.opaque' as const, target: r.command ?? 'codex' }];
       const what = (r.command ?? (r.paths ?? []).join(', ')).slice(0, 200);
-      const call = { runtime: 'codex', ...(sessionId ? { sessionId } : {}), cwd: r.cwd ?? where.cwd, tool: r.kind === 'command' ? 'shell' : 'apply_patch', effects, opaque: mapped.opaque || !mapped.effects.length, coverage: mapped.coverage, rawInput: { command: r.command, paths: r.paths } };
+      const call = { runtime: 'codex', ...(sessionId ? { sessionId } : {}), cwd: r.cwd ?? where.cwd, tool: r.kind === 'command' ? 'shell' : 'apply_patch', effects, opaque: mapped.opaque, coverage: mapped.coverage, rawInput: { command: r.command, paths: r.paths } };
       const first = p.preAction(call);
       if (first.decision === 'deny') { run.events.push(`[declined] ${what}: ${first.reasons.join('; ').slice(0, 200)}`); return 'decline'; }
       if (first.decision === 'allow') { acceptedEffects = effects; return 'accept'; }
@@ -1050,8 +1120,10 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       return 'decline';
     };
     const server = new CodexAppServer({
-      command: opts.codexCommand ?? ['codex'], cwd: where.cwd, model: input.model, ...(input.policy === 'read-only' ? { sandbox: 'read-only' as const } : {}), env: { ...agentEnv(process.env, paidApi), ...envCfg.keysFor('codex') },
+      command: [...(opts.codexCommand ?? ['codex']), ...codexTools.overrides], cwd: where.cwd, model: input.model, ...(input.policy === 'read-only' ? { sandbox: 'read-only' as const } : {}), env: { ...agentEnv(process.env, paidApi), ...envCfg.keysFor('codex') },
       onApproval: adjudicate,
+      // A read-only run may read: a command is accepted only if it has no effect at all and is not opaque. Everything else is declined (and a file change never gets here).
+      onReadOnlyApproval: async (r) => { const m = mapCodexTool('shell', { command: r.command }); return !m.effects.length && !m.opaque ? adjudicate(r) : 'decline'; },
       onEvent: (ev) => {
         if (ev.kind === 'session') { sessionId = ev.threadId; linkSession(p, run, ev.threadId); }
         else if (ev.kind === 'message') run.events.push(ev.text.slice(0, 400));
@@ -1099,7 +1171,10 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
   };
 
   /** The one way a run starts. It works out which session the run continues (if any), starts it, and records the session. */
-  const startRun = (entry: Registered, p: Project, input: z.infer<typeof RunInput>, meta?: { planId?: string; phaseId?: string; source?: string }): Run => {
+  const startRun = (entry: Registered, p: Project, input0: z.infer<typeof RunInput>, meta?: { planId?: string; phaseId?: string; source?: string }): Run => {
+    // RunInput's own default model is Claude's. Passed to Codex, a ChatGPT sign-in rejects it ("The 'haiku' model is not supported"), so a Codex run that
+    // names no model of its own uses 'default': Codex's own default for this account. Nothing is substituted for a model the person chose.
+    const input = input0.runtime === 'codex' && input0.model === 'haiku' ? { ...input0, model: 'default' } : input0;
     let existing: string | null = null;
     let effective = input;
     // A session started read-only stays read-only however it is continued (by session id or by run id): a policy only ever narrows.
@@ -1315,6 +1390,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     if (path === '/api/agents' && method === 'GET') {
       const { entry } = projectFor(projectId);
       // Through the same cache as /api/runtimes: this page is opened often, and a probe per request stalled the companion for seconds.
+      await warmProbes();
       const claudeV = programVersion('claude');
       const codexV = programVersion('codex');
       const hermesV = programVersion('hermes');
@@ -1327,11 +1403,13 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     }
     if (path === '/api/providers' && method === 'GET') {
       const { entry } = projectFor(projectId);
-      return json(res, 200, Object.values(PROVIDERS).map((a) => { const version = detectVersionArgs(a.bin, a.versionArgs); return { id: a.id, name: a.name, kind: a.kind, surfaces: a.surfaces, version, installed: !!version, hooksInstalled: providerInstalled(a, entry.root), failure: a.failure, limitations: a.limitations, connect: `agentontrack install ${a.id}` }; }));
+      await warmProbes();
+      return json(res, 200, Object.values(PROVIDERS).map((a) => { const version = programVersion(a.bin, a.versionArgs); return { id: a.id, name: a.name, kind: a.kind, surfaces: a.surfaces, version, installed: !!version, hooksInstalled: providerInstalled(a, entry.root), failure: a.failure, limitations: a.limitations, connect: `agentontrack install ${a.id}` }; }));
     }
     // Which agents this companion can really start, and why not for the rest. The interface shows a Run control only where canStart is true.
     if (path === '/api/runtimes' && method === 'GET') {
       const { entry } = projectFor(projectId);
+      await warmProbes();
       return json(res, 200, runtimeList(entry.root, !!opts.claudeCommand, !!opts.codexCommand).map((r) => ({ ...r, dollarCap: dollarCapAllowed(r.id) })));
     }
     if (path === '/api/orchestrate' && method === 'POST') {
@@ -1343,6 +1421,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     if (path === '/api/discovery' && method === 'GET') {
       const { entry, p } = projectFor(projectId);
       const used: Seen[] = p.store.byType(['usage.recorded']).map((e: any) => ({ agent: String(e.payload.runtime ?? 'claude-code'), model: String(e.payload.model ?? ''), worked: true }));
+      await warmProbes();
       return json(res, 200, { agents: describeAgents(runtimeList(entry.root, !!opts.claudeCommand, !!opts.codexCommand), inits), models: await discoverModels({ seen: [...used, ...seenModels], inits, codexCatalog: await codexCatalog(entry.root) }), note: 'Models found in a Codex app-server catalog may be cached. Listing a model does not prove your subscription permits it; only a real successful run establishes that.' });
     }
     const agentAction = /^\/api\/agents\/(claude-code|codex)\/(connect|disconnect)$/.exec(path);
@@ -1919,9 +1998,11 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       return value;
     },
     async close() {
+      closing = true;
       for (const c of continuing.values()) c.cancel = true;
       try { await remote?.stop(); } catch { /* closing */ }
       for (const r of runs.values()) { if (r.status === 'running') killChild(r.child); }
+      try { catalogServer?.kill(); } catch { /* closing */ }
       for (const t of streams) clearInterval(t);
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));

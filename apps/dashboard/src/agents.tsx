@@ -45,7 +45,7 @@ export function AgentCatalog({ tick }: { tick: number }) {
   const st = useLoad<any>(() => get('/api/state'), [tick]);
   const [q, setQ] = useState('');
   const [group, setGroup] = useState<'All' | Group>('All');
-  const [installedOnly, setInstalledOnly] = useState(false);
+  const [installedOnly, setInstalledOnly] = useState<boolean | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [probe, setProbe] = useState<Meta | null>(null);
   const [err, setErr] = useState<Record<string, string>>({});
@@ -63,7 +63,10 @@ export function AgentCatalog({ tick }: { tick: number }) {
     return { m, c, p, cert, modelRun, installed, connected, state, run, version: c?.version ?? p?.version ?? null, roles: (st.data?.team?.members ?? []).filter((x: any) => x.agent === m.id).map((x: any) => x.role) as string[] };
   }), [core.data, prov.data, rt.data, st.data]);
 
-  const shown = rows.filter((r) => (group === 'All' || r.m.group === group) && (!installedOnly || r.installed || r.connected)
+  // Until the person chooses, show only what is on this computer, once at least one coding agent is. The rest is one click away.
+  const foundCoding = rows.some((r) => r.m.kind === 'core' && (r.installed || r.connected));
+  const filterOn = installedOnly ?? (!isDemo() && foundCoding);
+  const shown = rows.filter((r) => (group === 'All' || r.m.group === group) && (!filterOn || r.installed || r.connected)
     && (!q.trim() || `${r.m.name} ${r.m.maker} ${r.m.interfaces.join(' ')} ${r.m.group}`.toLowerCase().includes(q.trim().toLowerCase())));
 
   if (!core.data && !core.error) return <Loading />;
@@ -77,10 +80,26 @@ export function AgentCatalog({ tick }: { tick: number }) {
         <label className="sr-only" htmlFor="agent-search">Search agents</label>
         <input id="agent-search" type="search" placeholder="Search agents, editors and models" value={q} onChange={(e) => setQ(e.target.value)} name="agent-search" data-testid="agent-search" />
         <div className="row wrap" role="group" aria-label="Kind">{GROUPS.map((g) => <button key={g} className={`chip ${group === g ? 'on' : ''}`} aria-pressed={group === g} onClick={() => setGroup(g)}>{g}</button>)}</div>
-        <label className="check"><input type="checkbox" checked={installedOnly} onChange={(e) => setInstalledOnly(e.target.checked)} /> Found on this computer</label>
+        <label className="check"><input type="checkbox" checked={filterOn} onChange={(e) => setInstalledOnly(e.target.checked)} data-testid="agents-found-only" /> Found on this computer</label>
       </div>
       {isDemo() ? <div className="alert warn" role="note" data-testid="agents-demo">This is the demo, so it cannot see which agents are on your computer. The test records below are real; the installed and connected status is not shown.</div> : null}
-      <p role="status" className="muted small">{shown.length} of {rows.length} shown. Test status is from the project's own record of {RECORD.asOf}; nobody independent has checked it.</p>
+      {!isDemo() ? <section className="agent-ready" aria-label="Your coding agents" data-testid="agent-ready">
+        {rows.filter((r) => r.m.kind === 'core').map((r) => {
+          const signed = r.run?.authenticated;
+          const flag = (ok: boolean | null | undefined, yes: string, no: string, unknown?: string) => <span className={`badge ${ok ? 'good' : ok === null || ok === undefined ? 'muted' : 'warn'}`}>{ok ? yes : ok === null || ok === undefined ? (unknown ?? no) : no}</span>;
+          return (
+            <div key={r.m.id} className="agent-ready-row" data-testid={`ready-${r.m.id}`}>
+              <b>{r.m.name}</b>
+              {flag(!!r.installed, 'Installed', 'Not installed')}
+              {r.installed ? flag(signed, 'Signed in', 'Not signed in', 'Sign-in not checked') : null}
+              {r.installed ? flag(r.connected, 'Connected to this project', 'Not connected here') : null}
+              {r.installed ? flag(!!r.run?.canStart, 'Can run', 'Cannot run yet') : null}
+              {r.installed && !r.run?.canStart && r.run?.reason ? <span className="muted small">{r.run.reason}</span> : null}
+            </div>
+          );
+        })}
+      </section> : null}
+      <p role="status" className="muted small">{shown.length} of {rows.length} shown.{filterOn && rows.length > shown.length ? <> <button type="button" className="link" onClick={() => setInstalledOnly(false)} data-testid="agents-show-all">Show all {rows.length}</button>.</> : null} Test status is from the project's own record of {RECORD.asOf}; nobody independent has checked it.</p>
       {shown.length === 0 ? <Empty>No agent matches.</Empty> : (
         <section className="agent-grid" aria-label="Agents">
           {shown.map(({ m, c, cert, modelRun, state, run, version, roles }) => {
@@ -126,7 +145,7 @@ export function AgentCatalog({ tick }: { tick: number }) {
                   {m.kind === 'editor' || m.kind === 'research' ? <button className="btn" onClick={() => setOpen(open === m.id ? null : m.id)} aria-expanded={open === m.id}>Set up</button> : null}
                   {state === 'installed' || state === 'connected' || m.kind === 'model' || m.kind === 'editor' ? <a className="link small" href={m.install.url} target="_blank" rel="noopener noreferrer">{m.install.label.replace(/^(Install|Download|Get)/, 'Official site:')}</a> : null}
                 </div>
-                {state === 'missing' || state === 'installed' ? <p className="muted small">{state === 'missing' ? `${m.name} was not found on this computer. Install it from its maker, then press Check again.` : 'Found on this computer. Connecting adds AgentOnTrack\'s hook to this project, and nothing else.'}</p> : null}
+                {state === 'missing' || state === 'installed' ? <p className="muted small">{state === 'missing' ? m.id === 'codex' ? 'AgentOnTrack cannot find the supported Codex CLI on this computer. Having the ChatGPT desktop app does not necessarily provide a codex command. Use the official Codex CLI instructions, confirm codex --version and codex login status in your terminal, then press Check again.' : `${m.name} was not found on this computer. Install it from its maker, then press Check again.` : 'Found on this computer. Connecting adds AgentOnTrack\'s hook to this project, and nothing else.'}</p> : null}
                 {open === m.id ? (
                   <div className="stack" data-testid={`setup-${m.id}`}>
                     <ol className="steps big">{m.steps.map((s) => <li key={s}>{s}</li>)}</ol>

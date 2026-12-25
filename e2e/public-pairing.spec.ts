@@ -40,7 +40,7 @@ const test = base.extend<{ env: Env }>({
     const env: Env = { c: await start(), root, home, codes, start, goal: () => read((p) => p.state().goal), events: () => read((p) => p.store.head()?.seq ?? 0) };
     await use(env);
     await env.c.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 }); // Windows can hold a folder for a moment after a process is killed
   },
 });
 

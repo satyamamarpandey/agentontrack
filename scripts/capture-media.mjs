@@ -3,7 +3,7 @@
 // locally; nothing is drawn by hand. Output: apps/web/public/shots (served by the site) and .local/shots (report only).
 //   pnpm build:pages && node scripts/capture-media.mjs
 import { spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 
@@ -57,10 +57,28 @@ async function scrollThrough(page) {
 try {
   const dark = await fresh('dark');
   let page = await dark.newPage();
-  await demo(page, '#projects'); await shoot(page, 'projects');
+  await demo(page, '#home'); await shoot(page, 'home');
+  await demo(page, '#projects'); await shoot(page, 'projects', LOCAL);
   await demo(page, '#project/demo/workflow'); await shoot(page, 'project-workflow');
   await demo(page, '#workspace'); await shoot(page, 'workspace');
   await demo(page, '#approvals'); await shoot(page, 'approvals');
+  // The link preview (LinkedIn and others): the site's own headline and mark beside the capture above, at 1200 by 630.
+  const data = (f, type) => `data:${type};base64,${readFileSync(f).toString('base64')}`;
+  const mark = readFileSync('apps/web/app/icon.svg', 'utf8');
+  const card = await browser.newContext({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1 });
+  const cardPage = await card.newPage();
+  await cardPage.setContent(`<style>
+    @font-face { font-family: Inter; src: url(${data('apps/web/app/fonts/inter.woff2', 'font/woff2')}); font-weight: 100 900; }
+    * { box-sizing: border-box; margin: 0; } body { width: 1200px; height: 630px; overflow: hidden; position: relative; background: #0b0b0c; color: #ededee; font-family: Inter; }
+    body::before { content: ''; position: absolute; inset: 0; background-image: linear-gradient(rgb(255 255 255 / .045) 1px, transparent 1px), linear-gradient(90deg, rgb(255 255 255 / .045) 1px, transparent 1px); background-size: 56px 56px; }
+    .copy { position: absolute; left: 64px; top: 64px; width: 500px; height: 502px; display: flex; flex-direction: column; } .logo { display: flex; align-items: center; gap: 14px; font-size: 28px; font-weight: 650; letter-spacing: -.02em; } .logo svg { width: 44px; height: 44px; }
+    h1 { font-size: 60px; line-height: 1.04; letter-spacing: -.045em; font-weight: 680; margin-top: 62px; } p { color: #b4b4ba; font-size: 25px; line-height: 1.42; margin-top: 26px; } .foot { margin-top: auto; color: #86acd6; font-size: 21px; font-weight: 560; }
+    .shot { position: absolute; left: 610px; top: 84px; width: 860px; border: 1px solid #37373a; box-shadow: 0 30px 80px rgb(0 0 0 / .7); } .shot img { display: block; width: 100%; }
+  </style><div class="shot"><img src="${data(join(OUT, 'project-workflow.png'), 'image/png')}"></div>
+  <div class="copy"><div class="logo">${mark}AgentOnTrack</div><h1>One workspace for your AI coding agents.</h1><p>Set the goal. Approve what matters. Your code stays on your computer.</p><div class="foot">Open source · Early access</div></div>`);
+  await cardPage.evaluate(() => document.fonts.ready); await settle(300);
+  await shoot(cardPage, 'share');
+  await card.close();
   await demo(page, '#safety'); await shoot(page, 'safety', LOCAL);
   await page.goto(`${BASE}/`, { waitUntil: 'load' }); await settle();
   await page.click('[data-testid="nav-early-access"]'); await page.waitForSelector('[data-testid="early-access-dialog"]'); await settle(400);
@@ -69,7 +87,7 @@ try {
   await page.goto(`${BASE}/early-access/`, { waitUntil: 'load' }); await settle(); await shoot(page, 'early-access-page', LOCAL, { fullPage: true });
   await page.goto(`${BASE}/sign-in/`, { waitUntil: 'load' }); await settle(); await shoot(page, 'sign-in', LOCAL);
   await page.goto(`${BASE}/install/`, { waitUntil: 'load' }); await settle(); await shoot(page, 'install', LOCAL);
-  await page.goto(`${BASE}/`, { waitUntil: 'load' }); await settle(); await shoot(page, 'home', LOCAL, { fullPage: true });
+  await page.goto(`${BASE}/`, { waitUntil: 'load' }); await settle(); await shoot(page, 'site-home', LOCAL, { fullPage: true });
   await page.close();
   await dark.close();
 
@@ -94,7 +112,8 @@ try {
   const rec = await browser.newContext({ viewport: { width: 1280, height: 720 }, colorScheme: 'dark', recordVideo: { dir: videoDir, size: { width: 1280, height: 720 } } });
   await rec.addInitScript(() => { localStorage.setItem('bl-theme', 'dark'); sessionStorage.setItem('aot-ea-seen', '1'); });
   page = await rec.newPage();
-  await demo(page, '#projects'); await settle(2400);
+  await demo(page, '#home'); await settle(1600);
+  await go(page, 'Projects'); await settle(1900);
   await page.getByTestId('project-card').first().locator('.project-open').click(); await settle(2400);
   await page.getByRole('tab', { name: 'Workflow' }).click(); await settle(2600);
   await go(page, 'Workspace'); await settle(3200);

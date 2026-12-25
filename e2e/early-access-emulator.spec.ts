@@ -190,6 +190,9 @@ test('the applicant opens the link, creates the account with the invited address
   await followVerificationLink(APPLICANT);
   await tpage.getByTestId('verified-continue').click();
   await expect(tpage.getByTestId('join-done')).toBeVisible({ timeout: 30_000 });
+  // Everyone who signs up through an invitation is handed their own phone link on the same screen.
+  await expect(tpage.getByTestId('phone-link-card')).toBeVisible();
+  await expect(tpage.getByTestId('phone-link-url')).toHaveText(/\/m\/#for\/[a-z2-7]{12}$/);
   testerUid = await uidOf(APPLICANT);
   expect(await ownerRead(`members/${testerUid}`)).toMatchObject({ email: APPLICANT, inviteId: inviteHash, applicationId: APPLICANT_ID, status: 'active' });
   const inv = await ownerRead(`invites/${inviteHash}`);

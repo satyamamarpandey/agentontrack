@@ -28,7 +28,8 @@ const AGENTS: [string, string, string][] = [
   ['Claude Code', 'Anthropic', 'Live-tested. Start runs from the workspace.'],
   ['Codex', 'OpenAI models', 'Hooks tested against the real program; also run for real, logged in through ChatGPT, on one Windows machine. Can be started from AgentOnTrack.'],
   ['Hermes', 'Nous Research', 'Real program, scripted model. Starts in its own terminal.'],
-  ['Gemini CLI, Cursor, Copilot, Devin, OpenCode, Kiro, Cline', 'Several vendors', "Adapters written from each tool's documented hooks. Not yet run on the real programs."],
+  ['Gemini CLI, Copilot CLI, OpenCode, Cline', 'Several vendors', 'Gate tested on the real programs with a scripted model. Hosted models not run.'],
+  ['Cursor, Devin, Kiro', 'Several vendors', "Adapters written from each tool's documented hooks. Not yet run on the real programs."],
 ];
 // Captured from the real dashboard in demo mode by scripts/capture-media.mjs; the demo banner is in every one of them.
 const SHOTS: [string, string, string][] = [
@@ -82,10 +83,21 @@ export default function Home() {
           <h1>One workspace for your AI coding agents.</h1>
           <p className="lead">Pick a project, tell an agent what to do, and see its work in one place. You approve important actions. Your code stays on your computer.</p>
           <div className="cta">
-            <Link className="btn primary big" href="/dashboard/" data-testid="home-open-workspace">Open workspace<Icon name="arrow-right" size={18} data-nudge="" /></Link>
-            <EarlyAccessButton className="btn big" testId="hero-early-access">Request early access</EarlyAccessButton>
-            <a className="link" href={`${BASE}/dashboard/?demo=1`}>Try the demo</a>
-            {INSTALL_GATED ? null : <Link className="btn big" href="/install#download" data-testid="home-download">{RELEASE_PUBLISHED ? `Download ${RELEASE_VERSION}` : 'Download: not published yet'}</Link>}
+            {INSTALL_GATED ? (
+              <>
+                {/* A first-time visitor cannot use the workspace yet, so applying and the demo come first. */}
+                <EarlyAccessButton className="btn primary big" testId="hero-early-access">Request early access</EarlyAccessButton>
+                <a className="btn big" href={`${BASE}/dashboard/?demo=1`} data-testid="hero-demo">Try the live demo<Icon name="arrow-right" size={18} data-nudge="" /></a>
+                <Link className="link" href="/dashboard/" data-testid="home-open-workspace">Open workspace</Link>
+              </>
+            ) : (
+              <>
+                <Link className="btn primary big" href="/dashboard/" data-testid="home-open-workspace">Open workspace<Icon name="arrow-right" size={18} data-nudge="" /></Link>
+                <EarlyAccessButton className="btn big" testId="hero-early-access">Request early access</EarlyAccessButton>
+                <a className="link" href={`${BASE}/dashboard/?demo=1`}>Try the demo</a>
+                <Link className="btn big" href="/install#download" data-testid="home-download">{RELEASE_PUBLISHED ? `Download ${RELEASE_VERSION}` : 'Download: not published yet'}</Link>
+              </>
+            )}
           </div>
         </div>
         <ul className="facts" aria-label="In short">
@@ -99,7 +111,7 @@ export default function Home() {
       {/* The product itself, straight under the headline: the tour on the left, an example session docked on its right. */}
       <section className="wrap stage" aria-label="Product tour">
         <div className="stage-in">
-          <Tour poster="/shots/projects.png" video="/shots/tour.webm" caption="Projects, one project's workflow, the workspace, approvals and safety, in about twenty seconds." />
+          <Tour poster="/shots/home.png" video="/shots/tour.webm" caption="Home, projects, one project's workflow, the workspace, approvals and safety, in about twenty seconds." />
           <div className="dock">
             <div className="frame">
               <div className="frame-bar" aria-hidden="true"><i /><i /><i /><span>agentontrack · terminal</span></div>

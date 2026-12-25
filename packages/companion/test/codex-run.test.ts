@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { installHooks } from '@agentontrack/adapters';
+import { installHooks, type CodexToolsCheck } from '@agentontrack/adapters';
 import { Project } from '@agentontrack/core';
 import { startCompanion, type Companion } from '../src/index.js';
 
@@ -24,7 +24,7 @@ else out({ type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tok
 `;
 
 let dir: string; let root: string; let c: Companion; let origin: string;
-const setup = async (hooks: boolean) => {
+const setup = async (hooks: boolean, extra: Record<string, unknown> = {}) => {
   dir = mkdtempSync(join(tmpdir(), 'aot-codex-'));
   process.env.AGENTONTRACK_HOME = join(dir, 'home');
   process.env.FAKE_ARGS_FILE = join(dir, 'args.json');
@@ -35,7 +35,7 @@ const setup = async (hooks: boolean) => {
   p.human.setGoal({ statement: 'Fix the crash', scope: { include: ['**'] } });
   p.close();
   if (hooks) installHooks('codex', root, `"${process.execPath}" "${CLI}"`);
-  c = await startCompanion({ root, uiDir: join(dir, 'ui'), codexMode: 'exec', codexCommand: [process.execPath, join(dir, 'fake-codex.mjs')] });
+  c = await startCompanion({ root, uiDir: join(dir, 'ui'), codexMode: 'exec', codexCommand: [process.execPath, join(dir, 'fake-codex.mjs')], ...extra });
   origin = c.url.slice(0, -1);
 };
 afterEach(async () => {
@@ -92,6 +92,54 @@ describe('codex run', () => {
     p.close();
     expect(usage).toHaveLength(1);
     expect(usage[0]).toMatchObject({ runtime: 'codex', inputTokens: 100, cacheReadTokens: 900, outputTokens: 20, source: 'provider-reported' });
+  });
+
+  it('does not hand Codex the Claude default model: a ChatGPT sign-in rejects "haiku", so a Codex run with no model uses Codex\'s own default', async () => {
+    await setup(true);
+    const s = await pair();
+    // No model named, exactly as Home sends it for "Auto".
+    const r = await api(s, '/api/runs', { runtime: 'codex', prompt: 'Say hello', maxBudgetUsd: 0.1, ...(await proof(s)) });
+    expect(r.status, JSON.stringify(await r.clone().json())).toBe(200);
+    await settle(s);
+    const args = JSON.parse(readFileSync(process.env.FAKE_ARGS_FILE!, 'utf8')) as string[];
+    expect(args).not.toContain('haiku');
+    expect(args).not.toContain('--model'); // Codex picks its own default for the account
+    // A model the person chose is passed through untouched.
+    const r2 = await api(s, '/api/runs', { runtime: 'codex', prompt: 'Say hello again', model: 'gpt-test', maxBudgetUsd: 0.1, ...(await proof(s)) });
+    expect(r2.status).toBe(200);
+    await settle(s);
+    const args2 = JSON.parse(readFileSync(process.env.FAKE_ARGS_FILE!, 'utf8')) as string[];
+    expect(args2[args2.indexOf('--model') + 1]).toBe('gpt-test');
+  });
+
+  it('does not start Codex while it has a tool that runs outside the approval gate and cannot be switched off, and says which', async () => {
+    const blocked: CodexToolsCheck = { overrides: ['-c', 'mcp_servers.node_repl.enabled=false'], blocked: ['cua_repl'], failed: null };
+    await setup(true, { codexTools: async () => blocked });
+    const s = await pair();
+    // The first answer may still be on its way: the run is refused either way, and nothing starts.
+    for (let i = 0; i < 50; i++) { const rt = (await (await api(s, '/api/runtimes')).json()) as any[]; if (!/Checking which tools/.test(rt.find((x) => x.id === 'codex').reason ?? '')) break; await new Promise((ok) => setTimeout(ok, 100)); }
+    const rt = ((await (await api(s, '/api/runtimes')).json()) as any[]).find((x) => x.id === 'codex');
+    expect(rt.installed).toBe(true);
+    expect(rt.canStart).toBe(false);
+    expect(rt.reason).toMatch(/cua_repl.*outside AgentOnTrack's approval gate/);
+    const r = await start(s);
+    expect(r.status).toBe(409);
+    expect((await r.json()).error).toMatch(/cua_repl/);
+    expect(await runs(await pair())).toEqual([]);
+    // No Codex process was started: its arguments were never written.
+    expect(() => readFileSync(process.env.FAKE_ARGS_FILE!, 'utf8')).toThrow();
+  });
+
+  it('starts Codex with every switchable tool switched off for that run, before the subcommand', async () => {
+    const ok: CodexToolsCheck = { overrides: ['-c', 'mcp_servers.node_repl.enabled=false'], blocked: [], failed: null };
+    await setup(true, { codexTools: async () => ok });
+    const s = await pair();
+    let res = await start(s);
+    for (let i = 0; i < 50 && res.status === 409; i++) { await new Promise((w) => setTimeout(w, 100)); res = await start(s); }
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+    await settle(s);
+    const args = JSON.parse(readFileSync(process.env.FAKE_ARGS_FILE!, 'utf8')) as string[];
+    expect(args.slice(0, 3)).toEqual(['-c', 'mcp_servers.node_repl.enabled=false', 'exec']);
   });
 
   it('hides API keys from the agent, so it cannot fall back to metered billing', async () => {

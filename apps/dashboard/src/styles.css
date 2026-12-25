@@ -93,6 +93,14 @@ kbd { font: 500 10.5px/1 var(--font-mono); padding: 3px 5px; border: 1px solid v
 .crumbs b { color: var(--text); font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-btn { display: flex; align-items: center; gap: 8px; min-width: 240px; justify-content: space-between; color: var(--muted); background: var(--bg-2); border: 1px solid var(--border-strong); border-radius: var(--r-2); padding: 3px 5px 3px 9px; font: inherit; font-size: 12.5px; cursor: pointer; min-height: 30px; }
 .search-btn:hover { border-color: var(--field); color: var(--text); }
+.phone-pop { position: relative; }
+.phone-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; }
+.phone-btn .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); display: inline-block; }
+.phone-panel { position: absolute; right: 0; top: calc(100% + 8px); width: min(360px, calc(100vw - 24px)); z-index: 40; box-shadow: 0 12px 32px color-mix(in srgb, #000 28%, transparent); }
+.phone-short { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--sunken); border: 1px solid var(--border-strong); padding: 6px 6px 6px 12px; }
+.phone-short a { font: 600 15px/1.3 var(--font-mono); color: var(--text); text-decoration: none; overflow-wrap: normal; min-width: 0; }
+.phone-short a:hover { text-decoration: underline; }
+.phone-steps { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 .icon-btn { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: var(--r-2); border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; padding: 0; }
 .icon-btn:hover { background: var(--raised-2); color: var(--text); }
 .icon-btn[aria-pressed='true'] { color: var(--link); background: var(--accent-soft); }
@@ -147,6 +155,7 @@ label:has(> code) > input { display: block; margin-top: 6px; }
 .link { background: none; border: 0; color: var(--link); cursor: pointer; font: inherit; padding: 2px; text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; min-height: 24px; }
 .link:hover { text-decoration-thickness: 2px; }
 .chip { background: transparent; border: 1px solid var(--border-strong); color: var(--muted); border-radius: var(--r-2); padding: 2px 10px; cursor: pointer; font: inherit; font-size: 12px; min-height: 28px; }
+.filters .chip, .row[aria-label='Theme'] .chip { text-transform: capitalize; }
 .chip:hover { color: var(--text); border-color: var(--field); }
 .chip.on { background: var(--accent-soft); color: var(--link); border-color: var(--accent); font-weight: 560; }
 .filters { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -326,6 +335,10 @@ details.tl-body { display: block; }
 .pane-head .tabs { border: 0; flex: 1; min-width: 0; }
 .pane-head .tabs button { padding: 8px 10px; }
 .pane-head .tabs button::after { left: 10px; right: 10px; }
+/* Five tabs share this pane: tighter, so the last one is not cut off at the default width. */
+.ws-right .pane-head .tabs { gap: 0; }
+.ws-right .pane-head .tabs button { padding: 8px 6px; font-size: 12px; }
+.ws-right .pane-head .tabs button::after { left: 6px; right: 6px; }
 .pane-body { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
 .pane-body.flush { padding: 0; }
 .pane-title { font: 500 10.5px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 0 6px; }
@@ -403,6 +416,10 @@ textarea.editor:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--a
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .toolbar input[type='search'] { max-width: 320px; }
 .toolbar select { width: auto; }
+/* One chevron for every list box, in place of each browser's own arrow. Forced colours keep the native control. */
+@media (forced-colors: none) {
+  select:not([multiple]):not([size]) { appearance: none; padding-right: 28px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: right 15px center, right 10px center; background-size: 5px 5px; background-repeat: no-repeat; text-overflow: ellipsis; }
+}
 .card-action { position: relative; z-index: 1; }
 
 /* Phase plan: the phases sit on a rail, each with a station that takes the colour of its state. */
@@ -459,8 +476,10 @@ textarea.editor:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--a
   .ws { --right: 280px; --left: 220px; }
   .search-btn { min-width: 0; }
   .search-btn span.label { display: none; }
+  .phone-btn .label { display: none; }
 }
 @media (max-width: 800px) {
+  .phone-panel { position: fixed; left: 12px; right: 12px; top: 54px; width: auto; max-height: calc(100vh - 66px); overflow: auto; }
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
   .shell > aside { position: static; height: auto; grid-row: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 8px 10px; }
   .brand { padding: 0; }
@@ -534,7 +553,7 @@ textarea.editor:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--a
 /* Recent sessions under the main navigation. Hidden in the narrow layout, where the menu is a bar. */
 .rail-recents { margin: 8px 0 4px; padding-top: 8px; border-top: 1px solid var(--border); min-height: 0; overflow-y: auto; }
 .rail-recents h2 { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 4px 8px; }
-.rail-recents ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.rail-recents ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .rail-recents li button { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; cursor: pointer; padding: 5px 8px; min-height: 30px; border-radius: var(--r-2); color: var(--muted); font-size: 12.5px; }
 .rail-recents li button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-recents li button small { flex: none; font-size: 10.5px; }
@@ -544,3 +563,10 @@ textarea.editor:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--a
 
 .shell > aside:has(.rail-recents) nav { flex: none; overflow: visible; }
 .rail-recents { flex: 1 1 auto; }
+
+.agent-ready { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 12px 14px; margin: 10px 0; border: 1px solid var(--border); border-radius: var(--r-3, 10px); background: var(--raised); }
+.agent-ready p { margin: 0; display: flex; align-items: center; gap: 8px; }
+
+.agent-ready { flex-direction: column; gap: 10px; }
+.agent-ready-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.agent-ready-row > b { min-width: 110px; }

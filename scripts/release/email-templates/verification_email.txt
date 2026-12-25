@@ -1,16 +1,25 @@
-AgentOnTrack: verify your email address
+AgentOnTrack: confirm your email address
 
 Hello {{DISPLAY_NAME}},
 
-Confirm this email address to finish setting up your AgentOnTrack account. This helps us keep early-access invitations and account access secure.
+Someone, hopefully you, used this address to create an AgentOnTrack account. Confirm it to finish setting up. It takes one click.
 
 Verify email address:
 {{VERIFY_URL}}
 
-Didn't create an AgentOnTrack account? You can ignore this message. No action is needed.
+The link works once and expires. If it stops working, ask for a new one from the sign-in page.
 
-AgentOnTrack runs your coding agents locally. Email verification does not grant access to your computer or your projects.
+What happens next
+1. This link confirms your address on our site.
+2. You sign in, and early-access invitations reach this address.
+3. Your agents keep running on your own computer.
+
+Stay safe: AgentOnTrack will never ask for your password, your agent's sign-in or an API key in an email, and never asks you to install anything from one.
+
+Didn't create an account? You can safely ignore this message. Nothing happens unless the link is opened.
+Verifying your email does not give anyone access to your computer or your projects.
 
 --
-AgentOnTrack - Local-first AI agent coordination
-This is a transactional email sent because an account verification was requested.
+AgentOnTrack - Local-first control for AI coding agents
+You are receiving this because an account verification was requested for this address. This is a one-time, transactional message, not a newsletter.
+https://pandeysatyam.com/agentontrack/

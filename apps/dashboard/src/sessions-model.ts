@@ -16,9 +16,17 @@ export const STATUS_INFO: Record<SessionState | 'unknown', { label: string; tone
   idle: { label: 'idle', tone: 'muted', text: 'The last run ended and the agent is waiting for the next prompt. That does not mean the work is correct: check it under Verification.' },
   failed: { label: 'failed', tone: 'bad', text: 'The last run failed. Read its last output before you continue it.' },
   stopped: { label: 'stopped', tone: 'muted', text: 'The last run was stopped before it finished.' },
-  orphaned: { label: 'orphaned', tone: 'warn', text: 'The last run has no recorded ending, for example because the companion restarted while it ran. How it ended is not known.' },
+  orphaned: { label: 'interrupted', tone: 'warn', text: 'The last run has no recorded ending, for example because the companion restarted while it ran. How it ended is not known.' },
   unknown: { label: 'unknown', tone: 'bad', text: 'This computer reported a status this version does not understand. Treat the outcome as unknown.' },
 };
+
+/** Unnamed sessions of one agent all carry the same title ("Claude Code session"), so short lists add when each began: the time today, the date before that. A name the person chose is left alone. */
+export function shortTitle(s: { title?: string; titleSource?: string; createdAt?: string; updatedAt?: string }, now = new Date()): string {
+  const title = s.title || 'Untitled session';
+  const began = new Date(s.createdAt ?? s.updatedAt ?? '');
+  if (s.titleSource !== 'default' || !title.endsWith(' session') || Number.isNaN(began.getTime())) return title;
+  return `${title.slice(0, -' session'.length)} · ${began.toLocaleString([], began.toDateString() === now.toDateString() ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric' })}`;
+}
 
 export const SOURCE_LABEL: Record<string, string> = { phone: 'phone', user: 'you', plan: 'plan', workflow: 'workflow', other: 'other' };
 export const sourceLabel = (s: string) => SOURCE_LABEL[s] ?? 'other';

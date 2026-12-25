@@ -61,6 +61,7 @@ A self-run audit found five high and twelve medium findings and no critical one.
 ## Known security-relevant limitations of this release candidate
 
 - **Codex fails open** if its hook program is missing: Codex then runs the action. `agentontrack run codex` refuses to start unless the hook answers a test request; starting `codex` directly skips that check.
+- **Codex tools outside the gate.** An MCP server that Codex has loaded runs in its own process and asks for no approval. AgentOnTrack switches off, for each Codex run it starts, every such server Codex lets it switch off, and refuses to start Codex while one remains, naming it. Codex's own file edits and shell commands are decided before they run (the app-server approval path); an edit whose files cannot be known is declined. `exec` mode (hooks only) is not selectable from the CLI or the dashboard.
 - A held or declined action is stopped only where the agent honours its hook. Files changed by opaque scripts are detected afterwards, not prevented.
 - **Phone control and sign-in are experimental**: tested against local emulators only, not against a real Firebase project or a physical phone. They are off unless a build carries a Firebase config.
 - An attachment or file that tells an agent to ignore its instructions was summarised, not obeyed, in 3 of 3 real Claude Code observations. That is an observation of one model, not a guarantee.

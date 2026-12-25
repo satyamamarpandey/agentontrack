@@ -26,6 +26,14 @@ createInterface({ input: process.stdin }).on('line', async (l) => {
     out({ id: m.id, result: { turn: { id: 't1' } } });
     out({ method: 'turn/started', params: { turn: { id: 't1' } } });
     if (mode === 'hang') return;
+    if (mode === 'fc-unknown' || mode === 'fc-known') {
+      // Codex's approval request for a file change does not repeat the files; they were announced by item/started. In 'fc-unknown' they never were.
+      if (mode === 'fc-known') out({ method: 'item/started', params: { item: { type: 'fileChange', id: 'f1', changes: [{ path: 'a.ts' }] } } });
+      const fr = await ask('item/fileChange/requestApproval', { threadId: 'x', itemId: 'f1' });
+      out({ method: 'item/completed', params: { item: { type: 'agentMessage', text: 'decision=' + fr.result?.decision } } });
+      out({ method: 'turn/completed', params: { turn: { id: 't1', status: 'completed' } } });
+      return;
+    }
     out({ method: 'item/agentMessage/delta', params: { delta: 'hel' } });
     const r = await ask('item/commandExecution/requestApproval', { threadId: 'x', itemId: 'i1', command: mode === 'badrequest' ? undefined : 'rm -rf build', cwd: '/w' });
     out({ method: 'item/completed', params: { item: { type: 'agentMessage', text: 'decision=' + r.result?.decision } } });
@@ -65,6 +73,22 @@ describe('codex app-server client', () => {
     expect(events.find((e) => e.kind === 'message')).toMatchObject({ text: 'decision=decline' });
     expect(events.find((e) => e.kind === 'approval')).toMatchObject({ answer: 'decline' });
   });
+  it('in a read-only run asks only the read-only callback, only for a command, and honours its answer', async () => {
+    let asked = 0; let seenKind = '';
+    const { s, events } = run('normal', async () => { asked++; return 'accept'; }, { sandbox: 'read-only', onReadOnlyApproval: async (r) => { seenKind = r.kind; return 'accept'; } });
+    await s.start();
+    await s.turn({ prompt: 'go' });
+    s.kill();
+    expect(asked).toBe(0); // the ordinary approval callback is never reached in a read-only run
+    expect(seenKind).toBe('command');
+    expect(events.find((e) => e.kind === 'message')).toMatchObject({ text: 'decision=accept' });
+    // A callback that throws is a decline.
+    const t = run('normal', async () => 'accept', { sandbox: 'read-only', onReadOnlyApproval: async () => { throw new Error('boom'); } });
+    await t.s.start();
+    await t.s.turn({ prompt: 'go' });
+    t.s.kill();
+    expect(t.events.find((e) => e.kind === 'message')).toMatchObject({ text: 'decision=decline' });
+  });
   it('streams, asks for approval, sends a one-time accept, and reports usage', async () => {
     const seen: ApprovalRequest[] = [];
     const { s, events } = run('normal', async (r) => { seen.push(r); return 'accept'; });
@@ -83,6 +107,22 @@ describe('codex app-server client', () => {
       await s.start(); await s.turn({ prompt: 'go' }); s.kill();
       expect(events.find((e) => e.kind === 'message')).toMatchObject({ text: 'decision=decline' });
     }
+  });
+  it('a file change whose files are unknown is declined without ever asking the callback (P0: an unknown target is never treated as allowed)', async () => {
+    let asked = 0;
+    const { s, events } = run('fc-unknown', async () => { asked++; return 'accept'; });
+    await s.start(); await s.turn({ prompt: 'go' }); s.kill();
+    expect(asked).toBe(0);
+    expect(events.find((e) => e.kind === 'message')).toMatchObject({ text: 'decision=decline' });
+    expect(events.some((e) => e.kind === 'error' && /did not say which files/.test(e.message))).toBe(true);
+  });
+  it('a file change whose files were announced by item/started is judged by those files', async () => {
+    const seen: ApprovalRequest[] = [];
+    const { s, events } = run('fc-known', async (r) => { seen.push(r); return 'accept'; });
+    await s.start(); await s.turn({ prompt: 'go' }); s.kill();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ kind: 'file', paths: ['a.ts'] });
+    expect(events.find((e) => e.kind === 'message')).toMatchObject({ text: 'decision=accept' });
   });
   it('declines a request it cannot understand, without asking the person', async () => {
     let asked = 0;

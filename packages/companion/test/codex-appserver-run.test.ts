@@ -84,15 +84,17 @@ describe('codex app-server run', () => {
     expect(usage[0]).toMatchObject({ runtime: 'codex', inputTokens: 100, cacheReadTokens: 400, outputTokens: 30 });
   });
 
-  it('a read-only run is started with the read-only sandbox and has every approval declined, even a harmless command that a standard run accepts', async () => {
-    await setup(['echo hi']);
+  it('a read-only run is started with the read-only sandbox, accepts only a command that is provably a plain read, and declines everything else', async () => {
+    // Reading needs an approval under Codex's untrusted policy, so a read-only run that declined everything could not read a file. A write, a push, a delete and an opaque program are never accepted.
+    await setup(['echo hi', 'echo x > out.txt', 'git push origin main', 'rm -rf build', 'node -e "process.exit(0)"']);
     const s = await pair();
     const r = await api(s, '/api/runs', { runtime: 'codex', prompt: 'Look only', model: 'gpt-test', maxBudgetUsd: 0.1, policy: 'read-only', ...(await proof(s)) });
     expect(r.status, JSON.stringify(await r.clone().json())).toBe(200);
     await settle(s);
     expect(log()).toMatch(/thread\/start .*"sandbox":"read-only"/);
-    expect(log()).toMatch(/answer echo hi => decline/);
-    expect(log()).not.toMatch(/=> accept/);
+    expect(log()).toMatch(/answer echo hi => accept/);
+    for (const refused of ['echo x > out.txt', 'git push origin main', 'rm -rf build', 'node -e "process.exit(0)"']) expect(log()).toContain(`answer ${refused} => decline`);
+    expect(log().match(/=> accept/g)).toHaveLength(1);
   });
 
   it('holds an action that needs a person, and accepts it only after the person approves', async () => {

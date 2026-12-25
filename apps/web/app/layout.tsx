@@ -17,9 +17,15 @@ import { Mark } from './ui/icons';
 import { Effects } from './ui/effects';
 import { Toasts } from './ui/toast';
 
+const SITE = 'https://pandeysatyam.com/agentontrack';
+// Title and description are left out of openGraph so that Next fills them from each page's own.
+const SHARE = { url: `${SITE}/shots/share.png`, width: 1200, height: 630, alt: 'AgentOnTrack: one workspace for your AI coding agents, with a dashboard screenshot showing demo data' };
 export const metadata: Metadata = {
   title: { default: 'AgentOnTrack: a control layer for AI coding agents', template: '%s · AgentOnTrack' },
   description: 'Set the goal, approve what matters, and let evidence decide when the task is done. Local-first, open source, bring your own agent.',
+  authors: [{ name: 'Satyam Adharchandra Pandey' }],
+  openGraph: { type: 'website', siteName: 'AgentOnTrack', locale: 'en_US', images: [SHARE] },
+  twitter: { card: 'summary_large_image', images: [SHARE] },
 };
 
 // A short primary row that fits on one line at laptop widths; the rest of the pages are a step away in the footer.

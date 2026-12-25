@@ -1,0 +1,118 @@
+{
+  "at": "2026-11-21T06:57:24.076Z",
+  "worktree": "detached at 35e5f17",
+  "results": [
+    {
+      "id": "M1 unknown file target declined in the app-server client (re-run with client-level test)",
+      "tests": [
+        "packages/adapters/test/codex-appserver.test.ts",
+        "packages/companion/test/codex-appserver-adversarial.test.ts"
+      ],
+      "hashBefore": {
+        "packages/adapters/src/codex-appserver.ts": "e53276280a4a"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/adapters/src/codex-appserver.ts": "a3e8e2f7dfed"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "1 failed | 20 passed (21)",
+        "failed": [
+          "a file change whose files are unknown is declined without ever asking the callback (P0: an unknown target is never treated as allowed) 270ms",
+          "packages/adapters/test/codex-appserver.test.ts > codex app-server client > a file change whose files are unknown is declined without ever asking the callback (P"
+        ]
+      },
+      "hashRestored": {
+        "packages/adapters/src/codex-appserver.ts": "e53276280a4a"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "21 passed (21)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    },
+    {
+      "id": "M2 companion adjudicator layer alone (equivalent mutant: the client and the Codex deny rule still stop it)",
+      "tests": [
+        "packages/adapters/test/codex-appserver.test.ts",
+        "packages/companion/test/codex-appserver-adversarial.test.ts"
+      ],
+      "hashBefore": {
+        "packages/companion/src/index.ts": "fd9af2bb66ec"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/companion/src/index.ts": "31b9bf6e8013"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 0,
+        "summary": "21 passed (21)",
+        "failed": []
+      },
+      "hashRestored": {
+        "packages/companion/src/index.ts": "fd9af2bb66ec"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "21 passed (21)",
+        "failed": []
+      },
+      "verdict": "NOT DETECTED (test passes on the vulnerable code)"
+    },
+    {
+      "id": "M14 ORIGINAL P0 state: client, adjudicator AND the Codex opaque/unscoped-tool rules all removed",
+      "tests": [
+        "packages/adapters/test/codex-appserver.test.ts",
+        "packages/companion/test/codex-appserver-adversarial.test.ts",
+        "packages/core/test/codex-opaque.test.ts"
+      ],
+      "hashBefore": {
+        "packages/adapters/src/codex-appserver.ts": "e53276280a4a",
+        "packages/companion/src/index.ts": "fd9af2bb66ec",
+        "packages/core/src/decide.ts": "f455a5fb59d0"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/adapters/src/codex-appserver.ts": "a3e8e2f7dfed",
+        "packages/companion/src/index.ts": "31b9bf6e8013",
+        "packages/core/src/decide.ts": "b0f4c6e38b40"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "9 failed | 21 passed (30)",
+        "failed": [
+          "an opaque Codex shell command is held for approval, not allowed 31ms",
+          "an approval is bound to the exact command: another opaque command is still held 26ms",
+          "a Codex approval does not carry to Claude Code or the reverse (no implicit authority transfer) 33ms",
+          "an unclassified tool (REPL, unknown name) is denied outright: nothing an approval could be scoped to 26ms",
+          "an MCP call is denied for Codex, and is not for Claude Code (control) 20ms",
+          "an unparseable patch (no known files) is denied for Codex, not approvable 26ms",
+          "a file change whose files are unknown is declined without ever asking the callback (P0: an unknown target is never treated as allowed) 291ms",
+          "declines every hostile request with nobody there to approve, and accepts only the harmless one 9458ms"
+        ]
+      },
+      "hashRestored": {
+        "packages/adapters/src/codex-appserver.ts": "e53276280a4a",
+        "packages/companion/src/index.ts": "fd9af2bb66ec",
+        "packages/core/src/decide.ts": "f455a5fb59d0"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "30 passed (30)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    }
+  ]
+}

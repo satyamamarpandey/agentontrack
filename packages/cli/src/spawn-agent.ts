@@ -1,6 +1,8 @@
 import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { delimiter, dirname, extname, isAbsolute, join } from 'node:path';
+import { npmShimTarget, resolveOnWindows } from '@agentontrack/adapters';
+
+// Kept here so existing imports still work: the launch logic now lives in the adapters package, where the companion uses it too.
+export { npmShimTarget, resolveOnWindows };
 
 /*
  * Starting an agent's own program with the person's arguments, a prompt among them. On Windows many of these programs are `.cmd` files, which
@@ -12,33 +14,6 @@ import { delimiter, dirname, extname, isAbsolute, join } from 'node:path';
  *   3. Any other .cmd or .bat: started through cmd.exe with each argument quoted and every special character escaped with a caret, twice,
  *      because a batch file that passes its arguments on has them read a second time.
  */
-
-/** Where Windows would find this program: each PATH folder, with each extension PATHEXT lists. Null if it is nowhere. */
-export function resolveOnWindows(bin: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  const exts = (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
-  const pathVar = env.PATH ?? env.Path ?? '';
-  const dirs = isAbsolute(bin) || /[\\/]/.test(bin) ? [''] : pathVar.split(delimiter).filter(Boolean);
-  for (const d of dirs) {
-    const base = d ? join(d, bin) : bin;
-    if (extname(base) && existsSync(base)) return base;
-    for (const e of exts) for (const ext of [e, e.toLowerCase()]) if (existsSync(base + ext)) return base + ext;
-  }
-  return null;
-}
-
-/** The script an npm launcher starts, and the Node it would use, or null if this file is not one. */
-export function npmShimTarget(shim: string): { node: string; script: string } | null {
-  let text: string;
-  try { text = readFileSync(shim, 'utf8'); } catch { return null; }
-  // npm writes: "%_prog%"  "%dp0%\node_modules\pkg\bin\cli.js" %*
-  const m = /"%_prog%"\s+"%dp0%\\([^"\r\n]+?)"\s+%\*/i.exec(text) ?? /"%~dp0\\?([^"\r\n]+?\.(?:c|m)?js)"\s+%\*/i.exec(text);
-  if (!m) return null;
-  const dir = dirname(shim);
-  const script = join(dir, m[1]!);
-  if (!existsSync(script)) return null;
-  const beside = join(dir, 'node.exe');
-  return { node: existsSync(beside) ? beside : process.execPath, script };
-}
 
 const META = /[()%!^"<>&|]/g;
 /**

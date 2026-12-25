@@ -223,15 +223,21 @@ test('live feed: an event written by another process updates the page with no re
 test('runtimes say what is installed here and how they were tested, with no fake connection', async ({ page, env }) => {
   await env.pair(page);
   await go(page, 'Agents');
+  { const all = page.getByTestId('agents-show-all'); if (await all.count()) await all.click(); }
+  // What is installed is whatever this machine really has: Codex may or may not be here, Hermes is not. Either way the card tells the truth and links to the maker.
+  const codexHere = !(await page.getByTestId('agent-codex').textContent())?.includes('Not installed');
   for (const id of ['codex', 'hermes']) {
     const card = page.getByTestId(`agent-${id}`);
-    await expect(card).toContainText('Not installed');
-    await expect(card).toContainText('was not found on this computer');
+    // An installed agent shows "Official site" as a plain link; a missing one shows an Install button to the same maker.
+    if (id === 'codex' && codexHere) { await expect(card.getByTestId('agent-state')).toHaveText(/Found, not connected|Connected/); await expect(card.locator('a[href^="https://"]').first()).toBeVisible(); continue; }
     await expect(card.getByTestId('agent-install')).toHaveAttribute('href', /^https:\/\//);
+    await expect(card).toContainText('Not installed');
+    // Codex has its own wording: a ChatGPT desktop app alone is not a runnable Codex command-line program.
+    await expect(card).toContainText(id === 'codex' ? 'cannot find the supported Codex CLI' : 'was not found on this computer');
   }
   await expect(page.getByTestId('agent-codex')).toContainText('small local model');
   await expect(page.getByTestId('agent-hermes')).toContainText('scripted model');
-  await expect(page.getByTestId('agent-codex').getByRole('button', { name: 'Connect' })).toBeDisabled();
+  if (!codexHere) await expect(page.getByTestId('agent-codex').getByRole('button', { name: 'Connect' })).toBeDisabled();
 });
 
 test('environment shows Unavailable instead of invented figures', async ({ page, env }) => {
@@ -360,6 +366,7 @@ test('weak checks hold back VERIFIED until a human accepts them, with a note in 
 test('the Agents screen says in plain words what each runtime does if its hook cannot run', async ({ page, env }) => {
   await env.pair(page);
   await go(page, 'Agents');
+  { const all = page.getByTestId('agents-show-all'); if (await all.count()) await all.click(); }
   await expect(page.getByTestId('agent-claude-code').getByTestId('host-fail-mode')).toContainText('The action is blocked. Observed');
   await expect(page.getByTestId('agent-codex').getByTestId('host-fail-mode')).toContainText('The action runs anyway. Observed');
   await expect(page.getByTestId('agent-hermes').getByTestId('host-fail-mode')).toContainText('The action is blocked');

@@ -7,11 +7,13 @@ import { Icon, Logo, type IconName } from './icons';
 import { Palette, type Command } from './palette';
 import { Results } from './results';
 import { PhoneAccessCard } from './remote';
+import { PhoneButton } from './phone-pop';
 import { TelemetryCard } from './telemetry';
 import { Badge, Empty, Loading, Page, useLoad } from './ui';
 import { Workspace } from './workspace';
 import { Home } from './home';
 import { SessionsPane } from './sessions';
+import { shortTitle, STATUS_INFO, statusOf } from './sessions-model';
 import { currentProject, downloadExport, forgetSession, get, isDemo, leaveDemo, post, resumeSession, setProject, subscribe } from './api';
 import { ChartFrame, fmt, fmtMs, HBars, Provenance, StackedBars, Stat } from './charts';
 
@@ -36,13 +38,13 @@ type Reload = () => void;
 
 /** The last few sessions under the main list, so returning to work is one click. Same data as Home; nothing is invented. */
 function RailRecents({ tick, onOpen }: { tick: number; onOpen: (id: string) => void }) {
-  const { data } = useLoad<{ sessions: { id: string; title?: string; status?: string }[] }>(() => get('/api/agent-sessions?archived=1'), [tick]);
+  const { data } = useLoad<{ sessions: { id: string; title?: string; titleSource?: string; createdAt?: string; status?: string }[] }>(() => get('/api/agent-sessions?archived=1'), [tick]);
   const list = (data?.sessions ?? []).slice(0, 5);
   if (list.length === 0) return null;
   return (
     <section className="rail-recents" aria-label="Recent sessions" data-testid="rail-recents">
       <h2>Recent sessions</h2>
-      <ul>{list.map((s) => <li key={s.id}><button type="button" onClick={() => onOpen(s.id)} title={s.title || 'Untitled session'}><span>{s.title || 'Untitled session'}</span><small>{s.status || ''}</small></button></li>)}</ul>
+      <ul>{list.map((s) => <li key={s.id}><button type="button" onClick={() => onOpen(s.id)} title={shortTitle(s)}><span>{shortTitle(s)}</span><small>{s.status ? STATUS_INFO[statusOf({ status: s.status })].label : ''}</small></button></li>)}</ul>
     </section>
   );
 }
@@ -583,6 +585,7 @@ export function App() {
       <header className="topbar">
         <div className="crumbs"><span className="small">{isDemo() ? 'Demo' : 'Local'}</span><span aria-hidden="true">/</span><b>{current?.name ?? 'No project'}</b><span aria-hidden="true">/</span><span>{route ? 'Project' : screen}</span></div>
         <button className="search-btn" onClick={() => setPalette(true)} aria-keyshortcuts="Control+K Meta+K" data-testid="open-palette"><span className="row" style={{ gap: 8 }}><Icon name="search" /><span className="label">Search</span></span><kbd>Ctrl K</kbd></button>
+        <PhoneButton onOpenSettings={() => go('Settings')} />
         <button className="icon-btn" aria-label={theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'} title="Theme" onClick={() => setThemeState(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
       </header>
       <main id="main" tabIndex={-1} className={!route && screen === 'Workspace' ? 'bleed' : ''}>

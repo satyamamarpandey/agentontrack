@@ -1,0 +1,66 @@
+{
+  "at": "2026-11-21T07:40:43.567Z",
+  "disposableRepo": true,
+  "steps": {
+    "1-dropdown-before-connect": [
+      {
+        "text": "No agent ready",
+        "value": "",
+        "disabled": false
+      },
+      {
+        "text": "Claude Code (cannot run yet)",
+        "value": "claude-code",
+        "disabled": true
+      },
+      {
+        "text": "Codex (cannot run yet)",
+        "value": "codex",
+        "disabled": true
+      }
+    ],
+    "2-claude-run": {
+      "runId": "run_adda0427bd",
+      "status": "finished",
+      "events": [
+        "[tool Write]",
+        "I created `hello.txt` in the repo directory with the single word `hi` and no trailing newline.",
+        "result: success"
+      ],
+      "helloExists": true,
+      "hello": "hi"
+    },
+    "3-dropdown-after-codex-connect": [
+      {
+        "text": "Claude Code",
+        "value": "claude-code",
+        "disabled": false
+      },
+      {
+        "text": "Codex",
+        "value": "codex",
+        "disabled": false
+      }
+    ],
+    "3-codex-runtime": {
+      "installed": true,
+      "authenticated": true,
+      "canStart": true,
+      "reason": null
+    },
+    "4-codex-run": {
+      "runId": "run_4608d511a9",
+      "differentRunFromClaude": true,
+      "status": "finished",
+      "answeredPineapple": true,
+      "events": [
+        "I’ll read `notes.txt` and report the secret word.",
+        "[tool shell] \"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath notes.txt'",
+        "[tool shell did not succeed: failed, exit -1] ode_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\codex-resources\\codex-windows-sandbox-setup.exe, cwd=C:\\Users\\<user>\\AppData\\Local\\Temp\\a",
+        "[tool shell] \"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath notes.txt'",
+        "The secret word is pineapple."
+      ],
+      "notesUnchanged": true
+    }
+  }
+}

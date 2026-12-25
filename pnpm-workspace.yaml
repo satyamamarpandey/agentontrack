@@ -14,5 +14,9 @@ allowBuilds:
 # Firestore pins @grpc/grpc-js ~1.9, which has a high advisory (GHSA-m9gg-hp2v-232j). Only its Node entry uses grpc: the browser bundles here never load it.
 overrides:
   '@grpc/grpc-js': ^1.14.7
+  # Realtime Database's Node socket (unused here) pins websocket-driver 0.7, which has critical and high advisories (GHSA-pgmr-8h6h-x8vv and others).
+  websocket-driver: ^0.8.3
+  # sharp, an optional dependency of next that the static export does not use (GHSA-rfgr-cjwv-66j6).
+  'semver@>=7.0.0 <7.8.6': ^7.8.6
 
 storeDir: .pnpm-store

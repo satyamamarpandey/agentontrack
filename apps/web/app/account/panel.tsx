@@ -9,6 +9,13 @@ import { applyTheme } from '../theme-toggle';
 import { loadAccounts, SIGNED_IN_FLAG } from '../../lib/accounts-config';
 import type { Access, AccountData, MyApplication } from '../../lib/accounts';
 import { SignInPanel, type Api } from '../sign-in/panel';
+import { PhoneLinkCard } from '../phone-link-card';
+import { controllerLink } from '../../lib/phone-link';
+
+/** The phone's Sign in button sends people here with ?next=mobile: once an active member is signed in they go on to the phone controller instead of being left on this page. */
+async function continueToPhone(uid: string) {
+  if (new URLSearchParams(location.search).get('next') === 'mobile') location.replace(await controllerLink(uid));
+}
 
 export function AccountPanel() {
   const [api, setApi] = useState<Api | null>(null);
@@ -27,6 +34,7 @@ export function AccountPanel() {
     const acc = await a.access();
     setAccess(acc);
     if (acc.member === 'active' || acc.admin) {
+      void continueToPhone(u.uid);
       let d = await a.loadData(u.uid);
       if (!d.profile) { await a.ensureProfile(u, document.documentElement.dataset.theme ?? 'dark'); d = await a.loadData(u.uid); }
       setData(d);
@@ -96,6 +104,7 @@ export function AccountPanel() {
       </section>
 
       {member ? <>
+        <PhoneLinkCard uid={user.uid} />
         <section className="panel">
           <h2>Preferences</h2>
           <div className="seg" role="group" aria-label="Saved theme">{['dark', 'light'].map((t) => <button key={t} aria-pressed={data?.preferences?.theme === t} disabled={busy} onClick={() => act(async () => { await api!.savePreferences(user.uid, t); await refresh(api!, user); })}>{t}</button>)}</div>

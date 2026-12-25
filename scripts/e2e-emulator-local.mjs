@@ -30,8 +30,18 @@ for (const k of ['GOOGLE_APPLICATION_CREDENTIALS', 'FIREBASE_TOKEN']) delete env
 const args = process.argv.slice(2);
 const traceOff = args.includes('--trace-off');
 const specs = args.filter((a) => !a.startsWith('--'));
-const list = specs.length ? specs.join(' ') : 'accounts.spec accounts-configured.spec early-access-emulator.spec rules.spec phone.spec phone-new-session.spec';
-const inner = `pnpm exec playwright test ${list} --project=chromium --workers=1${traceOff ? ' --trace=off' : ''}`;
+// --project=edge runs on the computer's own Microsoft Edge when the bundled Chromium is not installed (a name made only of letters, nothing else is passed on).
+const project = args.find((a) => /^--project=[a-z]+$/.test(a))?.slice('--project='.length) ?? 'chromium';
+const list = specs.length ? specs.join(' ') : 'accounts.spec accounts-configured.spec early-access-emulator.spec rules.spec phone.spec phone-new-session.spec phone-personal-link.spec';
+// --build: build the app and the site with the demo config first (what the header comment says to do by hand). Both builds see the demo config and nothing else changes.
+if (args.includes('--build')) {
+  const demo = { ...env, NEXT_PUBLIC_FIREBASE_CONFIG: '{"apiKey":"demo-key","authDomain":"demo-agentontrack.firebaseapp.com","projectId":"demo-agentontrack","appId":"demo-app"}' };
+  for (const step of ['build', 'build:pages']) {
+    const b = spawnSync('pnpm', [step], { stdio: 'inherit', shell: process.platform === 'win32', env: demo });
+    if (b.status !== 0) { console.error(`pnpm ${step} failed`); process.exit(b.status ?? 1); }
+  }
+}
+const inner = `pnpm exec playwright test ${list} --project=${project} --workers=1${traceOff ? ' --trace=off' : ''}`;
 const r = spawnSync('pnpm', ['dlx', 'firebase-tools@15', 'emulators:exec', '--only', 'auth,firestore', '--project', 'demo-agentontrack', process.platform === 'win32' ? `"${inner}"` : inner], { stdio: 'inherit', shell: process.platform === 'win32', env });
 
 try {

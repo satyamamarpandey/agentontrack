@@ -29,7 +29,7 @@ export function Tour({ poster, video, caption }: { poster: string; video: string
         <div className="frame-media">
           {playing
             ? <video ref={ref} src={`${BASE}${video}`} poster={`${BASE}${poster}`} muted loop playsInline controls preload="auto" aria-label={caption} data-testid="tour-video" />
-            : <img src={`${BASE}${poster}`} alt="The AgentOnTrack dashboard showing demo projects, with invented data" width={1440} height={900} loading="eager" decoding="async" data-testid="tour-poster" />}
+            : <img src={`${BASE}${poster}`} alt="The AgentOnTrack dashboard's Home screen in demo mode, with invented data" width={1440} height={900} loading="eager" decoding="async" data-testid="tour-poster" />}
           {!playing ? <button type="button" className="tour-play" onClick={() => setPlaying(true)} data-testid="tour-play"><span className="icon" aria-hidden="true"><Icon name="play" size={18} /></span>Play the 20-second tour</button> : null}
         </div>
       </div>

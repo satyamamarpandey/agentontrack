@@ -228,9 +228,11 @@ export function SessionsPane({ tick, projectName, initialSessionId = null }: { t
           {!list.data.keepTranscripts ? <p className="muted small">Off: prompts and replies are not stored, so search only covers titles, and a session shows only the last output the companion still has.</p> : null}
           {qd && list.data.sessions.length === 0 ? <Empty>No session matches &quot;{qd}&quot;.</Empty> : null}
           {!qd && list.data.sessions.length === 0 ? <Empty>No sessions yet. Start one, from here or from your phone, and it appears here with its status.</Empty> : null}
+          {qd && list.data.sessions.length === 0 ? null : <>
           <Section id="active" label="Active" items={groups.active} empty="Nothing is running." sel={sel} onPick={pick} />
           <Section id="recent" label="Recent" items={groups.recent} empty="No other sessions." sel={sel} onPick={pick} />
           <Section id="archived" label="Archived" items={groups.archived} empty="Nothing archived." sel={sel} onPick={pick} />
+          </>}
         </section>
         <div className="sess-main">
           {showNew ? <NewSession projectName={projectName} onClose={() => setShowNew(false)} onStarted={(id) => { setShowNew(false); setSel(id); list.reload(); }} />

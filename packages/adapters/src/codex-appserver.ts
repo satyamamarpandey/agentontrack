@@ -9,6 +9,7 @@
  *
  * Authentication is Codex's own (`codex login`, ChatGPT subscription). Nothing here reads, copies or forwards a login file or token.
  */
+import { launchCommand } from './win-launch.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { LineSplitter } from './codex-exec.js';
 import { killTree } from './proctree.js';
@@ -41,6 +42,8 @@ export interface AppServerOptions {
   approvalTimeoutMs?: number;
   /** Per-request wait for a reply from the server, so a hung server cannot hang the run forever. */
   rpcTimeoutMs?: number;
+  /** Read-only runs: asked only for a COMMAND, and only to judge whether it is a plain read. Without it every approval in a read-only run is declined. A file change is never offered to it. */
+  onReadOnlyApproval?: (r: ApprovalRequest) => Promise<ApprovalAnswer>;
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
@@ -132,6 +135,8 @@ export class CodexAppServer {
   private turnId: string | null = null;
   private turnDone: ((s: 'completed' | 'interrupted' | 'failed') => void) | null = null;
   private closed = false;
+  /** The files each file-change item will touch, from its `item/started` notification. Codex's approval request for the same item does not repeat them. */
+  private itemPaths = new Map<string, string[]>();
   exitCode: number | null = null;
 
   constructor(private o: AppServerOptions) {}
@@ -156,6 +161,7 @@ export class CodexAppServer {
     if (!m || typeof m !== 'object') return;
     if (typeof m.method === 'string' && m.id !== undefined) { void this.onServerRequest(m.id, m.method, m.params); return; }
     if (typeof m.method === 'string') {
+      this.noteFileItem(m.method, m.params);
       for (const e of mapNotification(m.method, m.params)) {
         this.o.onEvent(e);
         if (e.kind === 'turn' && e.status !== 'started') this.turnDone?.(e.status);
@@ -173,6 +179,14 @@ export class CodexAppServer {
     }
   }
 
+  private noteFileItem(method: string, params: any): void {
+    if (method !== 'item/started' && method !== 'item/completed') return;
+    const item = params?.item;
+    if (item?.type !== 'fileChange' || !str(item.id)) return;
+    const paths = Array.isArray(item.changes) ? item.changes.map((c: any) => str(c?.path)).filter(Boolean) : [];
+    if (paths.length) { if (this.itemPaths.size > 500) this.itemPaths.clear(); this.itemPaths.set(str(item.id), paths); }
+  }
+
   private async onServerRequest(id: unknown, method: string, params: any): Promise<void> {
     const req = parseApprovalRequest(method, params);
     if (!req) {
@@ -181,9 +195,24 @@ export class CodexAppServer {
       else this.send({ id, error: { code: -32601, message: 'Not supported by AgentOnTrack' } });
       return;
     }
+    // A file change must be judged by the files it touches. Codex's approval request does not list them, so they come from the item it started; if they are still unknown
+    // the change is declined here, because nothing can be checked against the policy. An unknown target is never treated as allowed.
+    if (req.kind === 'file' && !(req.paths ?? []).length) {
+      const known = this.itemPaths.get(req.itemId) ?? [];
+      if (!known.length) { this.o.onEvent({ kind: 'error', message: 'Declined a file change: Codex did not say which files it changes, so the policy could not be checked' }); this.send({ id, result: { decision: 'decline' } }); return; }
+      req.paths = known.slice(0, 50);
+    }
     let answer: ApprovalAnswer = 'decline';
     // A read-only run never has an approval accepted, whatever the callback would say: the narrowing must not depend on the callback.
-    if (this.o.sandbox === 'read-only') { this.o.onEvent({ kind: 'approval', request: req, answer: 'decline' }); this.send({ id, result: { decision: 'decline' } }); return; }
+    if (this.o.sandbox === 'read-only') {
+      // Reading a file needs an approval under Codex's "untrusted" policy, so a read-only run that declines everything cannot read anything. Only a command the caller proves
+      // is a plain read is accepted; a file change, or anything that is not provably a read, is declined however the callback would answer. Codex's own read-only sandbox stays on.
+      let ro: ApprovalAnswer = 'decline';
+      if (req.kind === 'command' && this.o.onReadOnlyApproval) { try { ro = await this.o.onReadOnlyApproval(req); } catch { ro = 'decline'; } }
+      this.o.onEvent({ kind: 'approval', request: req, answer: ro });
+      this.send({ id, result: { decision: ro === 'accept' ? 'accept' : 'decline' } });
+      return;
+    }
     try {
       answer = await Promise.race([
         this.o.onApproval(req),
@@ -197,11 +226,16 @@ export class CodexAppServer {
 
   /** Start only the transport and handshake. A model catalog read never creates a thread or performs inference. */
   private async openTransport(): Promise<void> {
+    if (this.stopped) throw new Error('Codex app-server was stopped before it started');
     if (this.child) throw new Error('Codex app-server is already connected');
     const [cmd, ...pre] = this.o.command;
-    this.child = spawn(cmd!, [...pre, 'app-server'], { cwd: this.o.cwd, stdio: ['pipe', 'pipe', 'pipe'], env: this.o.env ?? process.env });
+    // On Windows an npm-installed Codex is a .cmd launcher that spawn cannot start: launchCommand finds the script behind it.
+    const launch = launchCommand(cmd!, [...pre, 'app-server'], this.o.env ?? process.env);
+    this.child = spawn(launch.command, launch.args, { cwd: this.o.cwd, stdio: ['pipe', 'pipe', 'pipe'], env: this.o.env ?? process.env });
     this.child.stdout!.setEncoding('utf8').on('data', (d: string) => { for (const l of this.split.push(d)) this.onLine(l); });
     this.child.stderr!.resume();
+    // A helper that is ended while a request is still being written must not crash the program that ended it.
+    this.child.stdin!.on('error', () => { /* the process is gone: the pending request fails through 'close' */ });
     this.child.on('error', (e) => this.fail(new Error(`Could not start Codex: ${e.message}`)));
     this.child.on('close', (code) => { this.exitCode = code; this.closed = true; this.fail(new Error('Codex exited')); this.turnDone?.('failed'); });
     await this.request('initialize', { clientInfo: { name: 'agentontrack', title: 'AgentOnTrack', version: '1.0.0' } });
@@ -246,7 +280,9 @@ export class CodexAppServer {
     this.kill();
   }
 
-  kill(): void { if (!this.closed) { killTree(this.child?.pid); this.child?.kill(); } }
+  /** Set once kill() is called: a helper stopped before it spawned must never spawn afterwards. */
+  private stopped = false;
+  kill(): void { this.stopped = true; if (!this.closed) { killTree(this.child?.pid); this.child?.kill(); } }
 
   private fail(e: Error): void {
     for (const [id, p] of this.pending) { clearTimeout(p.timer); p.reject(e); this.pending.delete(id); }

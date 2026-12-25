@@ -1,37 +1,87 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
   <title>Verify your email | AgentOnTrack</title>
+  <style>
+    :root { color-scheme: light dark; supported-color-schemes: light dark; }
+    @media (prefers-color-scheme: dark) {
+      .bg { background:#0b1220 !important; }
+      .card { background:#111a2b !important; border-color:#24324a !important; }
+      .h, .hs, .brand { color:#f1f5f9 !important; }
+      .p { color:#b6c2d4 !important; }
+      .muted { color:#8d9bb0 !important; }
+      .rule { border-color:#24324a !important; }
+      .step { background:#16233a !important; color:#9db8ff !important; }
+      .tip { background:#14213a !important; border-color:#2b3f66 !important; }
+      .lnk { color:#8fb0ff !important; }
+    }
+    @media only screen and (max-width: 480px) {
+      .pad { padding:28px 22px 26px !important; }
+      .h { font-size:24px !important; }
+      .btn a { display:block !important; text-align:center !important; }
+    }
+  </style>
 </head>
-<body style="margin:0;padding:0;background:#f4f6f8;color:#17212d;font-family:Arial,Helvetica,sans-serif;-webkit-text-size-adjust:100%;">
-  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">One quick step to activate your AgentOnTrack account. Your code stays on your computer.</div>
-  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f4f6f8;">
-    <tr><td align="center" style="padding:44px 16px 48px;">
-      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;">
-        <tr><td style="padding:0 4px 24px;">
-          <span style="display:inline-block;width:11px;height:11px;background:#2563eb;border-radius:3px;vertical-align:middle;margin-right:9px;"></span>
-          <span style="font-size:20px;font-weight:700;letter-spacing:-.5px;vertical-align:middle;color:#17212d;">AgentOnTrack</span>
+<body class="bg" style="margin:0;padding:0;background:#eef2f7;color:#17212d;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">Confirm your email to finish creating your AgentOnTrack account. It takes one click and gives no access to your computer.</div>
+  <table role="presentation" class="bg" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#eef2f7;">
+    <tr><td align="center" style="padding:40px 16px 44px;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:580px;">
+
+        <tr><td style="padding:0 4px 22px;">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+            <td style="width:30px;height:30px;background:#1d4ed8;border-radius:8px;text-align:center;vertical-align:middle;font-size:17px;line-height:30px;font-weight:700;color:#ffffff;font-family:Arial,Helvetica,sans-serif;">&#10003;</td>
+            <td class="brand" style="padding-left:11px;font-size:20px;font-weight:700;letter-spacing:-.4px;color:#0f172a;">AgentOnTrack</td>
+          </tr></table>
         </td></tr>
-        <tr><td style="background:#ffffff;border:1px solid #e2e7ed;border-radius:14px;padding:38px 36px 34px;">
-          <p style="margin:0 0 13px;font-size:12px;font-weight:700;letter-spacing:1.1px;text-transform:uppercase;color:#2563eb;">Account verification</p>
-          <h1 style="font-size:27px;line-height:1.25;margin:0 0 18px;font-weight:700;letter-spacing:-.55px;color:#111827;">Verify your email address</h1>
-          <p style="font-size:15px;line-height:1.7;color:#475569;margin:0 0 14px;">Hello {{DISPLAY_NAME}},</p>
-          <p style="font-size:15px;line-height:1.7;color:#475569;margin:0 0 26px;">Confirm this email address to finish setting up your AgentOnTrack account. This helps us keep early-access invitations and account access secure.</p>
-          <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#1d4ed8" style="border-radius:8px;">
-            <a href="{{VERIFY_URL}}" style="display:inline-block;padding:15px 26px;color:#ffffff;background:#1d4ed8;text-decoration:none;font-size:15px;font-weight:700;border-radius:8px;">Verify email address</a>
+
+        <tr><td class="card pad" style="background:#ffffff;border:1px solid #dde4ee;border-radius:16px;padding:40px 38px 34px;">
+          <p class="lnk" style="margin:0 0 12px;font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#1d4ed8;">Account verification</p>
+          <h1 class="h" style="font-size:28px;line-height:1.22;margin:0 0 18px;font-weight:700;letter-spacing:-.6px;color:#0f172a;">Confirm your email address</h1>
+          <p class="p" style="font-size:16px;line-height:1.65;color:#3f4d63;margin:0 0 12px;">Hello {{DISPLAY_NAME}},</p>
+          <p class="p" style="font-size:16px;line-height:1.65;color:#3f4d63;margin:0 0 28px;">Someone, hopefully you, used this address to create an AgentOnTrack account. Confirm it to finish setting up. It takes one click.</p>
+
+          <table role="presentation" class="btn" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#1d4ed8" style="border-radius:10px;">
+            <!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" href="{{VERIFY_URL}}" style="height:50px;v-text-anchor:middle;width:260px;" arcsize="20%" stroke="f" fillcolor="#1d4ed8"><w:anchorlock/><center style="color:#ffffff;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;">Verify email address</center></v:roundrect><![endif]-->
+            <!--[if !mso]><!-- --><a href="{{VERIFY_URL}}" style="display:inline-block;padding:16px 32px;color:#ffffff;background:#1d4ed8;text-decoration:none;font-size:16px;font-weight:700;border-radius:10px;">Verify email address</a><!--<![endif]-->
           </td></tr></table>
-          <p style="font-size:13px;line-height:1.65;color:#64748b;margin:26px 0 8px;">If the button doesn't work, copy this link into your browser:</p>
-          <p style="font-size:12px;line-height:1.55;margin:0 0 25px;word-break:break-all;"><a href="{{VERIFY_URL}}" style="color:#1d4ed8;text-decoration:underline;">{{VERIFY_URL}}</a></p>
-          <div style="border-top:1px solid #e2e7ed;padding-top:22px;">
-            <p style="font-size:13px;line-height:1.65;color:#64748b;margin:0 0 10px;">Didn't create an AgentOnTrack account? You can ignore this message. No action is needed.</p>
-            <p style="font-size:13px;line-height:1.65;color:#64748b;margin:0;">AgentOnTrack runs your coding agents locally. Email verification does not grant access to your computer or your projects.</p>
+
+          <p class="muted" style="font-size:13px;line-height:1.6;color:#64748b;margin:14px 0 0;">The link works once and expires. If it stops working, ask for a new one from the sign-in page.</p>
+
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:30px 0 4px;">
+            <tr><td class="muted" style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#64748b;padding-bottom:12px;">What happens next</td></tr>
+            <tr><td style="padding-bottom:10px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+              <td valign="top" width="24" style="width:24px;"><span class="step" style="display:inline-block;width:24px;height:24px;line-height:24px;background:#e8efff;border-radius:12px;text-align:center;font-size:12px;font-weight:700;color:#1d4ed8;">1</span></td>
+              <td class="p" valign="top" style="padding-left:12px;padding-top:2px;font-size:14px;line-height:1.5;color:#3f4d63;">This link confirms your address on our site.</td></tr></table></td></tr>
+            <tr><td style="padding-bottom:10px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+              <td valign="top" width="24" style="width:24px;"><span class="step" style="display:inline-block;width:24px;height:24px;line-height:24px;background:#e8efff;border-radius:12px;text-align:center;font-size:12px;font-weight:700;color:#1d4ed8;">2</span></td>
+              <td class="p" valign="top" style="padding-left:12px;padding-top:2px;font-size:14px;line-height:1.5;color:#3f4d63;">You sign in, and early-access invitations reach this address.</td></tr></table></td></tr>
+            <tr><td><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+              <td valign="top" width="24" style="width:24px;"><span class="step" style="display:inline-block;width:24px;height:24px;line-height:24px;background:#e8efff;border-radius:12px;text-align:center;font-size:12px;font-weight:700;color:#1d4ed8;">3</span></td>
+              <td class="p" valign="top" style="padding-left:12px;padding-top:2px;font-size:14px;line-height:1.5;color:#3f4d63;">Your agents keep running on your own computer.</td></tr></table></td></tr>
+          </table>
+
+          <table role="presentation" class="tip" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:26px 0 24px;background:#f5f8fd;border:1px solid #dde4ee;border-radius:10px;"><tr><td style="padding:14px 16px;">
+            <p class="p" style="font-size:13px;line-height:1.6;color:#3f4d63;margin:0;"><strong class="hs" style="color:#0f172a;">Stay safe.</strong> AgentOnTrack will never ask for your password, your agent's sign-in or an API key in an email, and never asks you to install anything from one.</p>
+          </td></tr></table>
+
+          <p class="muted" style="font-size:13px;line-height:1.6;color:#64748b;margin:0 0 8px;">If the button doesn't work, copy this link into your browser:</p>
+          <p style="font-size:12px;line-height:1.55;margin:0 0 26px;word-break:break-all;"><a class="lnk" href="{{VERIFY_URL}}" style="color:#1d4ed8;text-decoration:underline;">{{VERIFY_URL}}</a></p>
+
+          <div class="rule" style="border-top:1px solid #dde4ee;padding-top:20px;">
+            <p class="muted" style="font-size:13px;line-height:1.65;color:#64748b;margin:0 0 8px;">Didn't create an account? You can safely ignore this message. Nothing happens unless the link is opened.</p>
+            <p class="muted" style="font-size:13px;line-height:1.65;color:#64748b;margin:0;">Verifying your email does not give anyone access to your computer or your projects.</p>
           </div>
         </td></tr>
-        <tr><td style="padding:22px 10px 0;text-align:center;">
-          <p style="font-size:12px;line-height:1.6;color:#64748b;margin:0 0 7px;">AgentOnTrack · Local-first AI agent coordination</p>
-          <p style="font-size:12px;line-height:1.6;color:#64748b;margin:0;">This is a transactional email sent because an account verification was requested.</p>
+
+        <tr><td style="padding:22px 12px 0;text-align:center;">
+          <p class="muted" style="font-size:12px;line-height:1.65;color:#64748b;margin:0 0 6px;"><strong class="p" style="color:#3f4d63;">AgentOnTrack</strong> &middot; Local-first control for AI coding agents</p>
+          <p class="muted" style="font-size:12px;line-height:1.65;color:#64748b;margin:0 0 6px;">You are receiving this because an account verification was requested for this address. This is a one-time, transactional message, not a newsletter.</p>
+          <p class="muted" style="font-size:12px;line-height:1.65;color:#64748b;margin:0;"><a class="lnk" href="https://pandeysatyam.com/agentontrack/" style="color:#1d4ed8;text-decoration:underline;">pandeysatyam.com/agentontrack</a></p>
         </td></tr>
       </table>
     </td></tr>

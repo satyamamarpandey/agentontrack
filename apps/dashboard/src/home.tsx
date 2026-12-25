@@ -1,15 +1,16 @@
 import { useMemo, useState, type KeyboardEvent } from 'react';
-import { get, isDemo, postStart } from './api';
+import { get, isDemo, post, postStart } from './api';
 import { Icon } from './icons';
 import { DictationButton } from './dictation';
 import { DEFAULT_LIMITS, LimitFields, limitsBody, type RunLimits } from './limits';
 import { mayUseCredits, useDiscovery } from './model-field';
 import { useLoad } from './ui';
+import { shortTitle, STATUS_INFO, statusOf } from './sessions-model';
 import './home.css';
 
 type Project = { id: string; name: string; missing?: boolean; archived?: boolean; goal?: string | null };
-type Runtime = { id: string; name: string; canStart: boolean; reason?: string | null; dollarCap?: boolean };
-type Session = { id: string; title?: string; runtime?: string; status?: string; updatedAt?: string };
+type Runtime = { id: string; name: string; installed: boolean; authenticated?: boolean | null; canStart: boolean; reason?: string | null; dollarCap?: boolean };
+type Session = { id: string; title?: string; titleSource?: string; createdAt?: string; runtime?: string; status?: string; updatedAt?: string };
 type SessionList = { sessions: Session[] };
 
 /** Examples only: choosing one fills the box. Nothing is sent until the person presses Start. */
@@ -47,7 +48,10 @@ export function Home({
   const [acceptCredits, setAcceptCredits] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [connecting, setConnecting] = useState(false);
   const available = (runtimes.data ?? []).filter((r) => r.canStart);
+  // Installed agents that cannot start yet stay visible in the dropdown, disabled, with the reason shown under it: nothing silently disappears.
+  const blocked = (runtimes.data ?? []).filter((r) => r.installed && !r.canStart && ['claude-code', 'codex'].includes(r.id));
   const selectedRuntime = runtime || available[0]?.id || '';
   const selected = (runtimes.data ?? []).find((r) => r.id === selectedRuntime);
   const models = useMemo(() => (discovery.data?.models ?? []).filter((m) => m.agent === selectedRuntime), [discovery.data, selectedRuntime]);
@@ -56,6 +60,9 @@ export function Home({
   const cannotSend = busy || !prompt.trim() || !validProject || !selected?.canStart || isDemo() || (needsCredits && !acceptCredits);
   const recent = (sessions.data?.sessions ?? []).slice(0, 4);
   const noAgent = !runtimes.error && runtimes.data !== null && available.length === 0;
+  const needsConnection = (runtimes.data ?? []).find((r) => ['claude-code', 'codex'].includes(r.id) && r.installed && !r.canStart);
+  // The note below the form speaks for the first such agent when none can run; every other one is listed with its own button.
+  const others = blocked.filter((r) => !noAgent || r.id !== needsConnection?.id);
   const send = async () => {
     if (cannotSend) return;
     if (prompt.trimStart().startsWith('-')) { setError('A prompt cannot begin with a hyphen.'); return; }
@@ -84,6 +91,7 @@ export function Home({
         <div className="aot-home-mark" aria-hidden="true"><Icon name="target" size={28} /></div>
         <h1>What are you working on?</h1>
         <p className="aot-home-intro">One project. Your choice of agents. Every important action stays under your control.</p>
+        <ol className="aot-home-steps" data-testid="home-steps"><li><b>1</b> Pick a project and an agent</li><li><b>2</b> Describe the task</li><li><b>3</b> Press Start. You approve anything risky</li></ol>
 
         {projects.length === 0 ? (
           <section className="aot-home-empty">
@@ -104,8 +112,9 @@ export function Home({
               </label>
               <label className="aot-home-picker">Agent
                 <select value={selectedRuntime} onChange={(e) => { setRuntime(e.target.value); setModel(''); setAcceptCredits(false); }} name="home-agent" aria-label="Choose agent">
-                  {available.length === 0 ? <option value="">None connected</option> : null}
+                  {available.length === 0 ? <option value="">{isDemo() ? 'Claude Code' : runtimes.data === null && !runtimes.error ? 'Checking agents…' : 'No agent ready'}</option> : null}
                   {available.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  {blocked.map((r) => <option key={r.id} value={r.id} disabled>{r.name} (cannot run yet)</option>)}
                 </select>
               </label>
               <label className="aot-home-picker">Model
@@ -129,9 +138,27 @@ export function Home({
                 <LimitFields value={limits} onChange={setLimits} dollarCap={!!selected?.dollarCap} name="home" />
               </div>
             </details>
-            {noAgent && !isDemo() ? <p className="aot-home-noagent" role="status" data-testid="home-no-agent">No agent on this computer is ready to start work. <button type="button" className="link" onClick={onAgents}>Open Agents</button> to see what is installed and the official install steps.</p> : null}
+            {others.length > 0 && !isDemo() ? <ul className="aot-home-blocked muted small" data-testid="home-blocked-agents">
+              {others.map((r) => <li key={r.id}><b>{r.name}</b> is installed but cannot run yet{r.reason ? `: ${r.reason}` : '.'}{' '}
+                {r.authenticated !== false && /connect/i.test(r.reason ?? '') ? <button type="button" className="btn small" disabled={connecting} data-testid={`home-connect-${r.id}`} onClick={async () => { setConnecting(true); setError(''); try { await post(`/api/agents/${r.id}/connect`); runtimes.reload(); } catch (e) { setError(`Could not connect ${r.name}: ${e instanceof Error ? e.message : 'try the Agents screen'}`); } finally { setConnecting(false); } }}>{connecting ? 'Connecting…' : `Connect ${r.name}`}</button> : null}{' '}
+                <button type="button" className="link" onClick={onAgents}>Details</button></li>)}
+            </ul> : null}
+            {noAgent && !isDemo() ? <div className="aot-home-noagent" role="status" data-testid="home-no-agent">
+              {needsConnection && needsConnection.authenticated === false ? (
+                <><strong>{needsConnection.name} is installed but not signed in.</strong> Sign in with {needsConnection.name}&apos;s own login in a terminal (AgentOnTrack never asks for or stores your password), then <button type="button" className="link" onClick={() => runtimes.reload()}>check again</button>.</>
+              ) : needsConnection && needsConnection.reason && !/connect/i.test(needsConnection.reason) ? (
+                <><strong>{needsConnection.name} is installed and signed in, but cannot run yet.</strong> {needsConnection.reason}</>
+              ) : needsConnection ? (
+                <><strong>{needsConnection.name} is installed but not connected to this project.</strong>{' '}
+                  <button type="button" className="btn small primary" disabled={connecting} data-testid="home-connect" onClick={async () => { setConnecting(true); setError(''); try { await post(`/api/agents/${needsConnection.id}/connect`); runtimes.reload(); } catch (e) { setError(`Could not connect ${needsConnection.name}: ${e instanceof Error ? e.message : 'try the Agents screen'}`); } finally { setConnecting(false); } }}>{connecting ? 'Connecting…' : `Connect ${needsConnection.name} to this project`}</button>{' '}
+                  <button type="button" className="link" onClick={onAgents}>Details</button>. Connecting adds AgentOnTrack's hook to this project and nothing else; it uses the sign-in you already have.</>
+              ) : (
+                <>No supported coding agent was found that can run here. <button type="button" className="link" onClick={onAgents}>Open Agents</button> to check installation and official setup steps. A ChatGPT desktop installation alone does not guarantee a runnable Codex CLI is available.</>
+              )}
+            </div> : null}
+            {selected && selected.canStart && !isDemo() ? <p className="aot-home-state" data-testid="home-agent-state">{selected.name}: installed · {selected.authenticated === true ? 'signed in' : 'sign-in not checked'} · connected to this project · ready to run</p> : null}
             <div className="aot-home-hint">
-              <span>{isDemo() ? 'Demo mode cannot start real agents.' : !selected?.canStart ? 'Connect an agent to start.' : !validProject ? 'Choose an available project.' : 'Ctrl or Cmd + Enter to start. Consequential actions require approval.'}</span>
+              <span>{isDemo() ? 'Demo mode cannot start real agents.' : runtimes.data === null && !runtimes.error ? 'Checking which agents are ready on this computer…' : !selected?.canStart ? 'Connect an agent to start.' : !validProject ? 'Choose an available project.' : 'Ctrl or Cmd + Enter to start. Consequential actions require approval.'}</span>
               <div className="aot-home-mic"><DictationButton onText={(text) => setPrompt((p) => p + (p && !/\s$/.test(p) ? ' ' : '') + text)} /></div>
             </div>
           </form>
@@ -157,8 +184,8 @@ export function Home({
             <li key={s.id}>
               <button onClick={() => onSessions(s.id)}>
                 <Icon name="message" size={15} />
-                <span>{s.title || 'Untitled session'}</span>
-                <small>{s.status || 'Recorded'}</small>
+                <span>{shortTitle(s)}</span>
+                <small>{s.status ? STATUS_INFO[statusOf({ status: s.status })].label : 'Recorded'}</small>
               </button>
             </li>
           ))}</ul> : <p className="muted small">{sessions.error ? 'Recent sessions are unavailable. Open the workspace to continue.' : 'Your tasks will appear here after you start a session.'}</p>}

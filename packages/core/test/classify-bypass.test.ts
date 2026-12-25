@@ -132,3 +132,28 @@ describe('a command built to be slow, or too long to read, is decided quickly an
     expect(timed(heredoc).decision).toBe('allow');
   });
 });
+
+// 2026-11-20: a quoted Windows program path was mis-read (backslashes dropped), so the program was unknown and the command passed as opaque execution.
+const BS = String.fromCharCode(92);
+const PS = ['C:', 'windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'];
+const psQuoted = (sep: string) => `"${PS.join(sep)}"`;
+describe('a quoted Windows program path is still the program, in both spellings an agent produces', () => {
+  for (const [name, sep] of [['single backslashes', BS], ['doubled backslashes', BS + BS]] as const) {
+    it(`holds a push, and sees a write and a delete, behind ${name}`, () => {
+      const ps = psQuoted(sep);
+      expect(kinds(`${ps} -Command 'git push origin main'`)).toContain('vcs.push');
+      expect(held(`${ps} -NoProfile -Command 'git push origin main'`)).toBe(true);
+      expect(kinds(`${ps} -Command 'Set-Content -LiteralPath add.js -Value x'`)).toContain('fs.write');
+      expect(kinds(`${ps} -Command 'Remove-Item -LiteralPath add.js'`).join(' ')).toMatch(/fs.delete/);
+      expect(kinds(`${ps} -Command 'Get-Content -LiteralPath add.js'`)).toEqual([]);
+      expect(classifyCommand(`${ps} -Command 'Get-Content add.js'`).opaque).toBe(false);
+    });
+  }
+  it('also reads an unquoted drive path, which PowerShell and cmd write with single backslashes', () => {
+    const exe = PS.join(BS);
+    expect(kinds(`${exe} -Command 'git push origin main'`)).toContain('vcs.push');
+  });
+  it('keeps the POSIX meaning of an escape inside double quotes', () => {
+    expect(kinds('echo "a' + BS + '"b" > out.txt')).toContain('fs.write');
+  });
+});

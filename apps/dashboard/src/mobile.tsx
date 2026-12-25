@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { accountPage, accountsEnabled, mobileBackend } from './accounts';
 import { Icon, Logo } from './icons';
 import { RemoteError } from './remote-error';
+import { phoneTag, takeLinkTag } from './phone-tag';
 import { DictationButton } from './dictation';
 import { forgetKey, keyFor, markUnsure, pendingUnsure, pollStatus, signatureOf, statusAdvice, type SessionStatus } from './new-session';
 import type { Backend, ComputerRow, DeviceStatus, Snapshot } from './mobile-backend';
@@ -45,6 +46,10 @@ function Shell({ title, back, children, tabs }: { title: string; back?: () => vo
 }
 
 export function MobileApp() {
+  // A personal link (`/m/#for/<tag>`) is read FIRST, in a state initializer, because the route effect below rewrites the address. It is a hint, never a credential: nothing is looked up by it.
+  const [tag] = useState<string | null>(() => takeLinkTag());
+  const [linkIs, setLinkIs] = useState<'match' | 'other' | null>(null);
+  const [continued, setContinued] = useState(false);
   const [be, setBe] = useState<Backend | null>(null);
   const [state, setState] = useState<'loading' | 'off' | 'out' | 'ready' | 'error'>('loading');
   const [err, setErr] = useState('');
@@ -55,6 +60,14 @@ export function MobileApp() {
     void mobileBackend().then((b) => { setBe(b); setState(b.user() ? 'ready' : 'out'); }).catch((e) => { setErr(e.message); setState('error'); });
     if ('serviceWorker' in navigator) void navigator.serviceWorker.register('./sw.js').catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    const u = be && state === 'ready' ? be.user() : null;
+    if (!tag || !u) { setLinkIs(null); return undefined; }
+    let live = true;
+    void phoneTag(u.uid).then((mine) => { if (live) setLinkIs(mine === tag ? 'match' : 'other'); });
+    return () => { live = false; };
+  }, [tag, be, state]);
 
   if (state === 'loading') return <Shell title="AgentOnTrack"><p className="m-note" role="status">Opening…</p></Shell>;
   if (state === 'off') return <Shell title="AgentOnTrack"><div className="m-card"><h2>Phone access is not switched on</h2><p>This site has no accounts set up, so a phone cannot be linked to your computer from here. Everything else works from your computer.</p></div></Shell>;
@@ -68,16 +81,29 @@ export function MobileApp() {
       </div>
     </Shell>
   );
+  if (linkIs === 'other' && !continued) {
+    const who = be.user();
+    return (
+      <Shell title="AgentOnTrack">
+        <div className="m-card stack" role="alert" data-testid="m-wrong-account">
+          <h2>This link is for a different account</h2>
+          <p>You are signed in as <b>{who?.email ?? who?.uid}</b>, but this phone link was made for another account. Nothing of theirs is shown here: you only ever see the computers linked to the account you are signed in with.</p>
+          <button className="btn primary m-btn" data-testid="m-wrong-signout" onClick={() => { void be.signOut().then(() => { setLinkIs(null); setState('out'); }); }}>Sign out and use the right account</button>
+          <button className="btn m-btn" data-testid="m-wrong-continue" onClick={() => setContinued(true)}>Continue as {who?.email ?? 'this account'}</button>
+        </div>
+      </Shell>
+    );
+  }
   const go = (r: Partial<typeof route>) => setRoute((cur) => ({ tab: 'progress', ...r, ...(r.cid === undefined && r.project === undefined ? {} : {}), ...(cur && r.tab === undefined && r.project === cur.project ? { tab: cur.tab } : {}) }));
   if (route.cid && route.project === '_new') return <NewSessionScreen be={be} cid={route.cid} go={go} />;
   if (route.cid && route.project) return <ProjectScreen be={be} cid={route.cid} project={route.project} tab={route.tab} go={go} />;
   if (route.cid) return <ProjectsScreen be={be} cid={route.cid} go={go} />;
-  return <HomeScreen be={be} go={go} onOut={() => setState('out')} />;
+  return <HomeScreen be={be} go={go} onOut={() => setState('out')} personal={linkIs === 'match'} />;
 }
 
 /* ---------- Home: the computers ---------- */
 
-function HomeScreen({ be, go, onOut }: { be: Backend; go: (r: { cid?: string; project?: string; tab?: Tab }) => void; onOut: () => void }) {
+function HomeScreen({ be, go, onOut, personal }: { be: Backend; go: (r: { cid?: string; project?: string; tab?: Tab }) => void; onOut: () => void; personal?: boolean }) {
   const [rows, setRows] = useState<ComputerRow[] | null>(null);
   const [err, setErr] = useState('');
   const load = useCallback(() => { be.computers().then(setRows).catch((e) => setErr(e.message)); }, [be]);
@@ -85,6 +111,7 @@ function HomeScreen({ be, go, onOut }: { be: Backend; go: (r: { cid?: string; pr
   const me = be.user();
   return (
     <Shell title="Your computers">
+      {personal ? <p className="m-note" role="status" data-testid="m-personal">Opened with your personal phone link.</p> : null}
       {err ? <div className="m-card" role="alert">{err}</div> : null}
       {!rows ? <p className="m-note" role="status">Looking for your computers…</p> : rows.length === 0 ? (
         <div className="m-card"><h2>No computer is linked yet</h2><p>On your computer, open AgentOnTrack, go to Settings, and choose &ldquo;Link this computer to my account&rdquo;. Then come back here.</p><button className="btn m-btn" onClick={load}>Look again</button></div>

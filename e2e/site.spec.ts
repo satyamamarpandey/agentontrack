@@ -35,6 +35,30 @@ test('all pages load, with working navigation and no console errors', async ({ p
   await expect(security).toHaveAttribute('aria-current', 'page');
 });
 
+test('the short phone address /m forwards to the phone controller, and offers the link if scripts are blocked', async ({ page, browser }) => {
+  await page.goto(`${SITE}/m/`);
+  await expect(page).toHaveURL(/\/agentontrack\/dashboard\/\?m=1(#m.*)?$/, { timeout: 15_000 }); // the controller adds #m once it starts
+  const ctx = await browser.newContext({ javaScriptEnabled: false });
+  const p = await ctx.newPage();
+  const r = await p.goto(`${SITE}/m/`);
+  expect(r?.status()).toBe(200);
+  await expect(p.getByTestId('phone-forward-link')).toHaveAttribute('href', /\/agentontrack\/dashboard\/\?m=1$/);
+  await ctx.close();
+});
+
+test('a personal phone link keeps only a well-formed tag through the forward, and the controller removes it from the address bar', async ({ page }) => {
+  await page.goto(`${SITE}/m/#for/f7rqfj6fejo2`);
+  await expect(page).toHaveURL(/\/agentontrack\/dashboard\/\?m=1/, { timeout: 15_000 });
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('aot-link-tag'))).toBe('f7rqfj6fejo2');
+  expect(page.url()).not.toContain('for/');
+  // Anything that is not exactly 12 lowercase base32 characters is dropped, not passed on.
+  await page.evaluate(() => sessionStorage.clear());
+  await page.goto(`${SITE}/m/#for/NOT-A-TAG`);
+  await expect(page).toHaveURL(/\/agentontrack\/dashboard\/\?m=1/, { timeout: 15_000 });
+  expect(page.url()).not.toContain('NOT-A-TAG');
+  expect(await page.evaluate(() => sessionStorage.getItem('aot-link-tag'))).toBeNull();
+});
+
 test('home shows the real recorded benchmark, its misses, and no invented adoption numbers', async ({ page }) => {
   const held = JSON.parse(readFileSync('benchmarks/results/heldout.json', 'utf8'));
   const full = held.results['C agentontrack full'];
@@ -49,6 +73,21 @@ test('home shows the real recorded benchmark, its misses, and no invented adopti
   await expect(page.getByTestId('home-open-workspace')).toBeVisible();
   await expect(page.getByTestId('hero-early-access')).toBeVisible();
   await expect(page.getByTestId('nav-early-access')).toBeVisible();
+});
+
+test('a shared link has a title, a description and an image that this site serves at the stated size', async ({ page, request }) => {
+  for (const [path, title] of [['/', 'AgentOnTrack: a control layer for AI coding agents'], ['/early-access/', 'Early access · AgentOnTrack']] as const) {
+    await page.goto(`${SITE}${path}`);
+    const meta = (name: string) => page.locator(`meta[property="${name}"], meta[name="${name}"]`).first().getAttribute('content');
+    expect(await meta('og:title')).toBe(title);
+    expect(await meta('og:description')).toBeTruthy();
+    expect(await meta('twitter:card')).toBe('summary_large_image');
+    const image = (await meta('og:image'))!;
+    expect(image).toMatch(/^https:\/\/pandeysatyam\.com\/agentontrack\//);
+    const png = await (await request.get(image.replace('https://pandeysatyam.com/agentontrack', SITE))).body();
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+    expect([await meta('og:image:width'), await meta('og:image:height')]).toEqual(['1200', '630']);
+  }
 });
 
 test('sends no third-party requests and sets no cookie for visitors, and serves its own fonts', async ({ page, context }) => {

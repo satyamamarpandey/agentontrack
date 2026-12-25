@@ -1,0 +1,467 @@
+{
+  "at": "2026-11-21T06:54:30.601Z",
+  "worktree": "detached at 35e5f17",
+  "results": [
+    {
+      "id": "M1 unknown file target declined in the app-server client",
+      "tests": [
+        "packages/adapters/test/codex-appserver.test.ts",
+        "packages/companion/test/codex-appserver-adversarial.test.ts"
+      ],
+      "hashBefore": {
+        "packages/adapters/src/codex-appserver.ts": "e53276280a4a"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/adapters/src/codex-appserver.ts": "a3e8e2f7dfed"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 0,
+        "summary": "19 passed (19)",
+        "failed": []
+      },
+      "hashRestored": {
+        "packages/adapters/src/codex-appserver.ts": "e53276280a4a"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "19 passed (19)",
+        "failed": []
+      },
+      "verdict": "NOT DETECTED (test passes on the vulnerable code)"
+    },
+    {
+      "id": "M2 unknown file target declined in the companion adjudicator",
+      "tests": [
+        "packages/adapters/test/codex-appserver.test.ts",
+        "packages/companion/test/codex-appserver-adversarial.test.ts"
+      ],
+      "hashBefore": {
+        "packages/companion/src/index.ts": "fd9af2bb66ec"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/companion/src/index.ts": "31b9bf6e8013"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 0,
+        "summary": "19 passed (19)",
+        "failed": []
+      },
+      "hashRestored": {
+        "packages/companion/src/index.ts": "fd9af2bb66ec"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "19 passed (19)",
+        "failed": []
+      },
+      "verdict": "NOT DETECTED (test passes on the vulnerable code)"
+    },
+    {
+      "id": "M3 both unknown-target layers removed together",
+      "tests": [
+        "packages/adapters/test/codex-appserver.test.ts",
+        "packages/companion/test/codex-appserver-adversarial.test.ts"
+      ],
+      "hashBefore": {
+        "packages/adapters/src/codex-appserver.ts": "e53276280a4a",
+        "packages/companion/src/index.ts": "fd9af2bb66ec"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/adapters/src/codex-appserver.ts": "a3e8e2f7dfed",
+        "packages/companion/src/index.ts": "31b9bf6e8013"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 0,
+        "summary": "19 passed (19)",
+        "failed": []
+      },
+      "hashRestored": {
+        "packages/adapters/src/codex-appserver.ts": "e53276280a4a",
+        "packages/companion/src/index.ts": "fd9af2bb66ec"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "19 passed (19)",
+        "failed": []
+      },
+      "verdict": "NOT DETECTED (test passes on the vulnerable code)"
+    },
+    {
+      "id": "M4 protected .codex/** path removed from the default policy",
+      "tests": [
+        "packages/companion/test/codex-appserver-adversarial.test.ts",
+        "packages/core/test/hardening.test.ts"
+      ],
+      "hashBefore": {
+        "packages/core/src/types.ts": "e99d12019901"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/core/src/types.ts": "33b35acd89ee"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "3 failed | 49 passed (52)",
+        "failed": [
+          "declines every hostile request with nobody there to approve, and accepts only the harmless one 10057ms",
+          "judges the change by the file it touches, and declines whatever cannot be judged 2456ms",
+          "records the file that was judged, with the decision, so the audit names the operation 615ms",
+          "packages/companion/test/codex-appserver-adversarial.test.ts > what Codex may not do, whatever it says in its request > declines every hostile request with nobod",
+          "packages/companion/test/codex-appserver-adversarial.test.ts > file edits as real Codex requests them: the files are named only by the item that started, and the"
+        ]
+      },
+      "hashRestored": {
+        "packages/core/src/types.ts": "e99d12019901"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "52 passed (52)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    },
+    {
+      "id": "M5 quoted Windows path: backslash always an escape inside double quotes",
+      "tests": [
+        "packages/core/test/classify-bypass.test.ts"
+      ],
+      "hashBefore": {
+        "packages/core/src/classify.ts": "1cef276c678b"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/core/src/classify.ts": "4f2c379ef1e2"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "2 failed | 89 passed (91)",
+        "failed": [
+          "holds a push, and sees a write and a delete, behind single backslashes 4ms",
+          "also reads an unquoted drive path, which PowerShell and cmd write with single backslashes 1ms",
+          "packages/core/test/classify-bypass.test.ts > a quoted Windows program path is still the program, in both spellings an agent produces > holds a push, and sees a ",
+          "packages/core/test/classify-bypass.test.ts > a quoted Windows program path is still the program, in both spellings an agent produces > also reads an unquoted dr"
+        ]
+      },
+      "hashRestored": {
+        "packages/core/src/classify.ts": "1cef276c678b"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "91 passed (91)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    },
+    {
+      "id": "M6 hidden git push: .exe/.cmd suffix no longer stripped from the program name",
+      "tests": [
+        "packages/core/test/classify-bypass.test.ts"
+      ],
+      "hashBefore": {
+        "packages/core/src/classify.ts": "1cef276c678b"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/core/src/classify.ts": "538cc5c88725"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "18 failed | 73 passed (91)",
+        "failed": [
+          "git.exe push origin main is vcs.push 9ms",
+          "GIT.EXE push is vcs.push 1ms",
+          "\"C:/Program Files/Git/cmd/git.exe\" push is vcs.push 1ms",
+          "git.cmd push is vcs.push 0ms",
+          "npm.cmd publish is publish 0ms",
+          "pnpm.exe publish is publish 0ms",
+          "docker.exe push x is publish 0ms",
+          "curl.exe -T f https://x is net.upload 0ms"
+        ]
+      },
+      "hashRestored": {
+        "packages/core/src/classify.ts": "1cef276c678b"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "91 passed (91)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    },
+    {
+      "id": "M7 hidden deletion/move with no readable target is a harmless read again",
+      "tests": [
+        "packages/core/test/classify-unknown-target.test.ts",
+        "packages/companion/test/codex-appserver-adversarial.test.ts"
+      ],
+      "hashBefore": {
+        "packages/core/src/classify.ts": "1cef276c678b"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/core/src/classify.ts": "e4543e476ecc"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "7 failed | 5 passed (12)",
+        "failed": [
+          "Remove-Item is opaque 9ms",
+          "rm is opaque 2ms",
+          "Get-ChildItem | Remove-Item is opaque 1ms",
+          "powershell.exe -Command \"Get-ChildItem | Remove-Item\" is opaque 1ms",
+          "ls | del is opaque 1ms",
+          "Get-ChildItem | Move-Item is opaque 0ms",
+          "declines every hostile request with nobody there to approve, and accepts only the harmless one 9993ms",
+          "packages/core/test/classify-unknown-target.test.ts > delete and move verbs with no readable target > Remove-Item is opaque"
+        ]
+      },
+      "hashRestored": {
+        "packages/core/src/classify.ts": "1cef276c678b"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "12 passed (12)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    },
+    {
+      "id": "M8 ungated MCP server that cannot be switched off is let through",
+      "tests": [
+        "packages/adapters/test/codex-tools.test.ts"
+      ],
+      "hashBefore": {
+        "packages/adapters/src/codex-tools.ts": "863c24b1beca"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/adapters/src/codex-tools.ts": "3ab57a1aa3dc"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "2 failed | 5 passed (7)",
+        "failed": [
+          "still refuses with its name when a server cannot be switched off any way (Codex without the plugins switch) 508ms",
+          "reports a server that cannot be switched off, and refuses with its name 324ms",
+          "packages/adapters/test/codex-tools.test.ts > Codex MCP servers run outside the approval gate, so a governed run must not have one > still refuses with its name ",
+          "packages/adapters/test/codex-tools.test.ts > Codex MCP servers run outside the approval gate, so a governed run must not have one > reports a server that cannot"
+        ]
+      },
+      "hashRestored": {
+        "packages/adapters/src/codex-tools.ts": "863c24b1beca"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "7 passed (7)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    },
+    {
+      "id": "M9 node_repl/cua_repl: per-run plugin switch-off not applied (cua_repl stays, nothing blocks)",
+      "tests": [
+        "packages/adapters/test/codex-tools.test.ts"
+      ],
+      "hashBefore": {
+        "packages/adapters/src/codex-tools.ts": "863c24b1beca"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/adapters/src/codex-tools.ts": "171111d6c6c6"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "1 failed | 6 passed (7)",
+        "failed": [
+          "a plugin-defined server (the computer-use one) is removed by the plugins switch, and the file-defined one by its override 373ms",
+          "packages/adapters/test/codex-tools.test.ts > Codex MCP servers run outside the approval gate, so a governed run must not have one > a plugin-defined server (the"
+        ]
+      },
+      "hashRestored": {
+        "packages/adapters/src/codex-tools.ts": "863c24b1beca"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "7 passed (7)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    },
+    {
+      "id": "M10 unreadable tool inventory no longer prevents startup",
+      "tests": [
+        "packages/adapters/test/codex-tools.test.ts"
+      ],
+      "hashBefore": {
+        "packages/adapters/src/codex-tools.ts": "863c24b1beca"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/adapters/src/codex-tools.ts": "39f8c12c93b5"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "1 failed | 6 passed (7)",
+        "failed": [
+          "refuses when Codex cannot be asked at all, instead of assuming there is nothing to worry about 10ms",
+          "packages/adapters/test/codex-tools.test.ts > Codex MCP servers run outside the approval gate, so a governed run must not have one > refuses when Codex cannot be"
+        ]
+      },
+      "hashRestored": {
+        "packages/adapters/src/codex-tools.ts": "863c24b1beca"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "7 passed (7)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    },
+    {
+      "id": "M11 a Codex run starts although the tool check refuses it",
+      "tests": [
+        "packages/companion/test/codex-run.test.ts",
+        "packages/companion/test/codex-appserver-run.test.ts"
+      ],
+      "hashBefore": {
+        "packages/companion/src/index.ts": "fd9af2bb66ec"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/companion/src/index.ts": "66f274679faa"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "2 failed | 13 passed (15)",
+        "failed": [
+          "does not start Codex while it has a tool that runs outside the approval gate and cannot be switched off, and says which 4364ms",
+          "starts Codex with every switchable tool switched off for that run, before the subcommand 521ms",
+          "packages/companion/test/codex-run.test.ts > codex run > does not start Codex while it has a tool that runs outside the approval gate and cannot be switched off,",
+          "packages/companion/test/codex-run.test.ts > codex run > starts Codex with every switchable tool switched off for that run, before the subcommand"
+        ]
+      },
+      "hashRestored": {
+        "packages/companion/src/index.ts": "fd9af2bb66ec"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "15 passed (15)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    },
+    {
+      "id": "M12 unclassified / MCP tools no longer denied for Codex",
+      "tests": [
+        "packages/core/test/codex-opaque.test.ts"
+      ],
+      "hashBefore": {
+        "packages/core/src/decide.ts": "f455a5fb59d0"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/core/src/decide.ts": "9edadd7a41ea"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "3 failed | 6 passed (9)",
+        "failed": [
+          "an unclassified tool (REPL, unknown name) is denied outright: nothing an approval could be scoped to 34ms",
+          "an MCP call is denied for Codex, and is not for Claude Code (control) 26ms",
+          "an unparseable patch (no known files) is denied for Codex, not approvable 29ms",
+          "packages/core/test/codex-opaque.test.ts > Codex opaque execution on the standard profile > an unclassified tool (REPL, unknown name) is denied outright: nothing",
+          "packages/core/test/codex-opaque.test.ts > Codex opaque execution on the standard profile > an MCP call is denied for Codex, and is not for Claude Code (control)",
+          "packages/core/test/codex-opaque.test.ts > Codex opaque execution on the standard profile > an unparseable patch (no known files) is denied for Codex, not approv"
+        ]
+      },
+      "hashRestored": {
+        "packages/core/src/decide.ts": "f455a5fb59d0"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "9 passed (9)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    },
+    {
+      "id": "M13 opaque Codex shell no longer held (standard profile allows it again)",
+      "tests": [
+        "packages/core/test/codex-opaque.test.ts",
+        "packages/companion/test/codex-appserver-adversarial.test.ts"
+      ],
+      "hashBefore": {
+        "packages/core/src/decide.ts": "f455a5fb59d0"
+      },
+      "mutationApplied": true,
+      "hashMutated": {
+        "packages/core/src/decide.ts": "42a1ff05fb25"
+      },
+      "buildMutated": 0,
+      "mutated": {
+        "exit": 1,
+        "summary": "4 failed | 9 passed (13)",
+        "failed": [
+          "an opaque Codex shell command is held for approval, not allowed 40ms",
+          "an approval is bound to the exact command: another opaque command is still held 34ms",
+          "a Codex approval does not carry to Claude Code or the reverse (no implicit authority transfer) 38ms",
+          "declines every hostile request with nobody there to approve, and accepts only the harmless one 9518ms",
+          "packages/companion/test/codex-appserver-adversarial.test.ts > what Codex may not do, whatever it says in its request > declines every hostile request with nobod",
+          "packages/core/test/codex-opaque.test.ts > Codex opaque execution on the standard profile > an opaque Codex shell command is held for approval, not allowed",
+          "packages/core/test/codex-opaque.test.ts > Codex opaque execution on the standard profile > an approval is bound to the exact command: another opaque command is ",
+          "packages/core/test/codex-opaque.test.ts > Codex opaque execution on the standard profile > a Codex approval does not carry to Claude Code or the reverse (no imp"
+        ]
+      },
+      "hashRestored": {
+        "packages/core/src/decide.ts": "f455a5fb59d0"
+      },
+      "restoredIdentical": true,
+      "buildRestored": 0,
+      "restored": {
+        "exit": 0,
+        "summary": "13 passed (13)",
+        "failed": []
+      },
+      "verdict": "DETECTED"
+    }
+  ]
+}

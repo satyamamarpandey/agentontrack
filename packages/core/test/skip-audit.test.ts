@@ -26,6 +26,7 @@ const AUDITED: Record<string, { count: number; why: string }> = {
   'e2e/live-public-workspace.spec.ts': { count: 1, why: 'real inference; runs only with AGENTONTRACK_LIVE=1' },
   'e2e/live-workspace.spec.ts': { count: 1, why: 'real inference; runs only with AGENTONTRACK_LIVE=1' },
   'e2e/dashboard-stop.spec.ts': { count: 1, why: 'the Workspace is laid out differently on a phone; the stop handling is not viewport-specific' },
+  'e2e/phone-personal-link.spec.ts': { count: 1, why: 'Firebase emulator job; that job fails on any skip' },
   'e2e/phone-new-session.spec.ts': { count: 1, why: 'Firebase emulator job; needs the emulators and a site built for them' },
   'e2e/sessions.spec.ts': { count: 2, why: 'the Workspace is laid out differently on a phone (narrow widths are checked on the desktop projects); archiving needs a terminal proof on some builds, and the wording is covered by companion tests' },
   'e2e/phone-shell.spec.ts': { count: 1, why: 'applies only to the build without accounts' },

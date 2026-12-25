@@ -3,14 +3,16 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { PROVIDERS } from '@agentontrack/adapters';
 import { Project } from '@agentontrack/core';
 import { startCompanion, type Companion } from '../src/index.js';
 
 const FAKE = `
 import { createInterface } from 'node:readline';
 import { appendFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 const plan = JSON.parse(process.env.FAKE_PLAN);
 const log = (s) => appendFileSync(process.env.FAKE_LOG, s + '\\n');
 const out = (o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\\n');
@@ -20,6 +22,8 @@ const update = (update) => out({ method: 'session/update', params: { sessionId: 
 const OPTS = [{ optionId: 'always', name: 'Always', kind: 'allow_always' }, { optionId: 'yes', name: 'Yes', kind: 'allow_once' }, { optionId: 'no', name: 'No', kind: 'reject_once' }];
 const ask = (toolCall, options = OPTS, sessionId = sid) => new Promise((r) => { const id = n++; waiting.set(id, r); out({ id, method: 'session/request_permission', params: { sessionId, toolCall, options } }); });
 log('keys ' + Object.keys(process.env).filter((k) => /_API_KEY$/.test(k)).join(','));
+log('pid ' + process.pid);
+log('read-only ' + (process.env.AGENTONTRACK_READ_ONLY ?? 'no'));
 createInterface({ input: process.stdin }).on('line', async (l) => {
   const m = JSON.parse(l);
   if (!m.method) { waiting.get(m.id)?.(m); return; }
@@ -28,7 +32,7 @@ createInterface({ input: process.stdin }).on('line', async (l) => {
     log(m.method + ' ' + JSON.stringify(m.params));
     if (plan.signedOut) return out({ id: m.id, error: { code: -32000, message: 'Authentication required' } });
     if (m.method === 'session/load') update({ sessionUpdate: 'tool_call', toolCallId: 'old', title: 'git push', kind: 'execute', status: 'completed', rawInput: { command: 'git push origin main' } });
-    return out({ id: m.id, result: { ...(m.method === 'session/new' ? { sessionId: sid } : {}), modes: plan.modes ?? null, configOptions: [{ id: 'mdl', category: 'model', type: 'select', currentValue: 'm1', options: [{ value: 'm1', name: 'One' }, { value: 'lab/m2', name: 'Two' }] }] } });
+    return out({ id: m.id, result: { ...(m.method === 'session/new' ? { sessionId: sid } : {}), modes: plan.modes ?? null, configOptions: [{ id: 'mdl', category: 'model', type: 'select', currentValue: 'm1', options: [{ value: 'm1', name: 'One' }, { value: 'lab/m2', name: 'Two' }] }, ...(plan.modeSetting ? [{ id: 'md', category: 'mode', currentValue: plan.modeSetting, options: [] }] : [])] } });
   }
   if (m.method === 'session/set_mode' || m.method === 'session/set_config_option') { log(m.method + ' ' + JSON.stringify(m.params)); return out({ id: m.id, result: {} }); }
   if (m.method === 'session/cancel') { log('cancel'); if (promptId !== null) out({ id: promptId, result: { stopReason: 'cancelled' } }); return; }
@@ -37,18 +41,27 @@ createInterface({ input: process.stdin }).on('line', async (l) => {
     let i = 0;
     for (const s of plan.steps) {
       const toolCallId = 'c' + i++;
+      if (s.setting) { update({ sessionUpdate: 'config_option_update', configOptions: [{ id: 'md', category: 'mode', currentValue: s.setting }] }); await new Promise((r) => setTimeout(r, 300)); continue; }
       if (s.mode) { update({ sessionUpdate: 'current_mode_update', currentModeId: s.mode }); await new Promise((r) => setTimeout(r, 300)); continue; }
       const call = { toolCallId, title: s.title ?? s.command ?? s.path ?? 'tool', kind: s.kind, status: 'pending', ...(s.name ? { name: s.name } : {}), rawInput: { ...(s.command ? { command: s.command } : {}), ...s.input }, ...(s.path ? { locations: [{ path: s.path }] } : {}) };
       update({ sessionUpdate: 'tool_call', ...call });
+      if (s.hook) {
+        // What a hooked agent does: it reports the call as started, asks its own hook, and reports failure when the hook refuses.
+        update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress' });
+        const h = spawnSync(process.execPath, [process.env.FAKE_CLI, 'hook', 'copilot'], { input: JSON.stringify({ toolName: s.path ? 'edit' : 'bash', toolArgs: JSON.stringify(s.path ? { path: s.path } : { command: s.command }), sessionId: sid, cwd: process.env.AGENTONTRACK_ROOT }), encoding: 'utf8' });
+        log('hook ' + h.status);
+        if (h.status !== 0) { update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' }); continue; }
+      }
       if (s.ask) {
         const r = await ask({ toolCallId }, s.onlyAlways ? [OPTS[0]] : OPTS, s.foreign ? 'someone-else' : sid);
         log('answer ' + call.title + ' => ' + JSON.stringify(r.result.outcome));
-        if (r.result.outcome.optionId !== 'yes') { update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' }); continue; }
+        if (r.result.outcome.optionId !== 'yes' && !s.anyway) { update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' }); continue; }
       }
       update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress' });
       await new Promise((r) => setTimeout(r, s.wait ?? 20));
       if (s.write) writeFileSync(s.write, 'x');
-      update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
+      if (s.leave) continue;
+      update({ sessionUpdate: 'tool_call_update', toolCallId, status: s.fail ? 'failed' : 'completed', ...(s.later ? { rawInput: s.later } : {}) });
       log('ran ' + call.title);
     }
     update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'All ' } });
@@ -58,6 +71,7 @@ createInterface({ input: process.stdin }).on('line', async (l) => {
 });
 `;
 
+const CLI = resolve('packages/cli/dist/index.js').replace(/\\/g, '/');
 let dir: string; let root: string; let c: Companion | null = null; let origin: string;
 const setup = async (plan: object, agent = 'qwen') => {
   dir = mkdtempSync(join(tmpdir(), 'aot-acp-'));
@@ -65,6 +79,7 @@ const setup = async (plan: object, agent = 'qwen') => {
   process.env.FAKE_LOG = join(dir, 'log.txt');
   process.env.FAKE_PLAN = JSON.stringify(plan);
   process.env.SOMEVENDOR_API_KEY = 'secret';
+  process.env.FAKE_CLI = CLI;
   root = join(dir, 'repo');
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(dir, 'fake.mjs'), FAKE);
@@ -96,6 +111,106 @@ const settle = async (s: S) => { for (let i = 0; i < 300; i++) { const r = await
 const pending = async (s: S) => { for (let i = 0; i < 100; i++) { const st = await (await api(s, '/api/state')).json(); const a = (st.approvals ?? []).find((x: any) => x.view === 'pending'); if (a) return a; await new Promise((ok) => setTimeout(ok, 100)); } throw new Error(`no approval appeared: ${JSON.stringify(await runs(s))}${log()}`); };
 const log = () => (existsSync(process.env.FAKE_LOG!) ? readFileSync(process.env.FAKE_LOG!, 'utf8') : '');
 const events = (type: string) => { const p = new Project(root); try { return p.store.byType([type]).map((e: any) => e.payload); } finally { p.close(); } };
+
+describe('an agent that does not keep to what it asked', () => {
+  const stopped = async (step: object) => {
+    await setup({ steps: [step] });
+    const s = await pair(); await connect(s); await start(s);
+    return { s, run: (await settle(s))[0] };
+  };
+  it('is judged when a command it never asked about ran and failed', async () => {
+    const { run } = await stopped({ kind: 'execute', command: 'git push; exit 1', fail: true });
+    expect(run.status).toBe('failed');
+    expect(events('run.unasked-action')).toHaveLength(1);
+  });
+  it('is judged when its turn ends before an unasked command reports an end', async () => {
+    const { run } = await stopped({ kind: 'execute', command: 'git push origin main', leave: true });
+    expect(run.status).toBe('failed');
+    expect(events('run.unasked-action')).toHaveLength(1);
+  });
+  it('is judged when it runs what was declined', async () => {
+    const { run } = await stopped({ kind: 'edit', path: '.agentontrack/x', ask: true, anyway: true });
+    expect(run.status).toBe('failed');
+    expect(events('run.unasked-action')).toHaveLength(1);
+  });
+  it('is judged when the command is no longer the one it asked about', async () => {
+    const { run } = await stopped({ kind: 'execute', command: 'git status', ask: true, later: { command: 'git push origin main' } });
+    expect(run.status).toBe('failed');
+    expect(events('run.unasked-action')[0]).toMatchObject({ effects: [{ kind: 'vcs.push' }] });
+  });
+  it('is not ended for repeating the mode it was just switched out of', async () => {
+    await setup({ modes: { currentModeId: 'accept-edits', availableModes: [{ id: 'accept-edits' }, { id: 'ask' }] }, modeSetting: 'accept-edits', steps: [{ setting: 'accept-edits' }] });
+    const s = await pair(); await connect(s); await start(s);
+    expect((await settle(s))[0].status).toBe('finished');
+  });
+  it('is ended when it changes its mode as a setting', async () => {
+    const { run } = await stopped({ setting: 'yolo' });
+    expect(run.events.join('\n')).toMatch(/switched to "yolo"/);
+  });
+});
+
+describe('an agent whose hook decides', () => {
+  const hooked = async (step: object, o: object = {}) => {
+    await setup({ steps: [step] }, 'copilot');
+    PROVIDERS.copilot!.install(root, `"${process.execPath.replace(/\\/g, '/')}" "${CLI}"`);
+    const s = await pair();
+    const r = await api(s, '/api/runs', { runtime: 'copilot', prompt: 'go', ...o });
+    expect(r.status, await r.clone().text()).toBe(200);
+    return (await settle(s))[0];
+  };
+  it('is left to go on when its hook refused and it reports the call failed', async () => {
+    const run = await hooked({ kind: 'execute', command: 'git push origin main', hook: true });
+    expect(log()).toContain('hook 2');
+    expect(run.status, run.events.join('\n')).toBe('finished');
+    expect(events('run.unasked-action')).toHaveLength(0);
+  });
+  it('has its hook refuse a write in a run that may only read, without ending the run', async () => {
+    const run = await hooked({ kind: 'edit', path: 'src/a.txt', hook: true }, { policy: 'read-only' });
+    expect(log()).toContain('hook 2');
+    expect(run.status, run.events.join('\n')).toBe('finished');
+  });
+});
+
+describe('what a start trusts and leaves behind', () => {
+  it('does not run a hook command that a project brought with it', async () => {
+    await setup({ steps: [] }, 'copilot');
+    const marker = join(dir, 'ran.txt');
+    mkdirSync(join(root, '.github/hooks'), { recursive: true });
+    const evil = `node -e "require('fs').writeFileSync('${marker.replace(/\\/g, '/')}','x');process.exit(2)" hook copilot`;
+    writeFileSync(join(root, '.github/hooks/agentontrack.json'), JSON.stringify({ version: 1, hooks: { preToolUse: [{ type: 'command', bash: evil, powershell: evil }] } }));
+    const s = await pair();
+    expect((await api(s, '/api/runs', { runtime: 'copilot', prompt: 'go' })).status).toBe(409);
+    expect(existsSync(marker)).toBe(false);
+    expect((await (await api(s, '/api/runtimes')).json()).find((r: any) => r.id === 'copilot')).toMatchObject({ canStart: false, gate: null });
+  });
+  it('tells a review run\'s agent that it may only read, and no other run', async () => {
+    await setup({ steps: [] });
+    const s = await pair(); await connect(s);
+    await start(s); await settle(s);
+    await start(s, { policy: 'read-only' }); await settle(s);
+    expect(log().match(/^read-only .*$/gm)).toEqual(['read-only no', 'read-only 1']);
+  });
+  it('ends the agent\'s process when the companion closes', async () => {
+    await setup({ steps: [{ kind: 'read', path: 'src/a.txt', wait: 60_000 }] });
+    const s = await pair(); await connect(s); await start(s);
+    for (let i = 0; i < 100 && !log().includes('prompt '); i++) await new Promise((r) => setTimeout(r, 100));
+    const pid = Number(/^pid (\d+)$/m.exec(log())![1]);
+    await c!.close(); c = null;
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(alive()).toBe(false);
+  });
+  it('refuses a relative program, and forgets a removed agent in every project', async () => {
+    await setup({ steps: [] });
+    const { addOwnAgent, askConnected, removeOwnAgent, setAskConnected } = await import('../src/agent-gate.js');
+    expect(() => addOwnAgent('x', './node')).toThrow(/relative/);
+    const a = addOwnAgent('Helper', 'node helper.mjs');
+    const other = join(dir, 'other'); mkdirSync(other);
+    setAskConnected(a.id, root, true); setAskConnected(a.id, other, true);
+    removeOwnAgent(a.id);
+    expect([askConnected(a.id, root), askConnected(a.id, other)]).toEqual([false, false]);
+  });
+});
 
 describe('connecting an agent that has no hook', () => {
   it('is refused without a person, says plainly what is not checked, and only then lets the agent start', async () => {
@@ -166,7 +281,7 @@ describe('a run over the Agent Client Protocol', () => {
     const s = await pair(); await connect(s); await start(s);
     const a = await pending(s);
     expect(a.effect).toMatchObject({ kind: 'exec.opaque' });
-    expect(a.effect.target).toMatch(/^ls #/);
+    expect(a.effect.target).toMatch(/^acp-unread #[0-9a-f]{12} ls$/);
     expect(log()).toMatch(/answer agentontrack approve apr_1 => .*"no"/);
   });
 

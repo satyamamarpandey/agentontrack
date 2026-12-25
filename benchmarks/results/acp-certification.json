@@ -21,17 +21,6 @@
       "status": "tested",
       "runs": [
         {
-          "system": "Windows",
-          "version": "0.74.1",
-          "date": "2026-12-25",
-          "gate": "asks",
-          "status": "tested",
-          "passed": 15,
-          "total": 15,
-          "failed": [],
-          "notObserved": []
-        },
-        {
           "system": "macOS",
           "version": "0.74.1",
           "date": "2026-12-25",
@@ -44,6 +33,17 @@
         },
         {
           "system": "Linux",
+          "version": "0.74.1",
+          "date": "2026-12-25",
+          "gate": "asks",
+          "status": "tested",
+          "passed": 15,
+          "total": 15,
+          "failed": [],
+          "notObserved": []
+        },
+        {
+          "system": "Windows",
           "version": "0.74.1",
           "date": "2026-12-25",
           "gate": "asks",
@@ -79,17 +79,6 @@
       "status": "tested",
       "runs": [
         {
-          "system": "Windows",
-          "version": "1.0.129",
-          "date": "2026-12-25",
-          "gate": "hooks",
-          "status": "tested",
-          "passed": 16,
-          "total": 16,
-          "failed": [],
-          "notObserved": []
-        },
-        {
           "system": "macOS",
           "version": "1.0.129",
           "date": "2026-12-25",
@@ -102,6 +91,17 @@
         },
         {
           "system": "Linux",
+          "version": "1.0.129",
+          "date": "2026-12-25",
+          "gate": "hooks",
+          "status": "tested",
+          "passed": 16,
+          "total": 16,
+          "failed": [],
+          "notObserved": []
+        },
+        {
+          "system": "Windows",
           "version": "1.0.129",
           "date": "2026-12-25",
           "gate": "hooks",
@@ -134,19 +134,8 @@
         "kind": "maker",
         "url": "https://opencode.ai/docs/cli/acp/"
       },
-      "status": "tested",
+      "status": "partial",
       "runs": [
-        {
-          "system": "Windows",
-          "version": "1.19.6",
-          "date": "2026-12-25",
-          "gate": "hooks",
-          "status": "tested",
-          "passed": 16,
-          "total": 16,
-          "failed": [],
-          "notObserved": []
-        },
         {
           "system": "macOS",
           "version": "1.19.6",
@@ -168,6 +157,19 @@
           "total": 16,
           "failed": [],
           "notObserved": []
+        },
+        {
+          "system": "Windows",
+          "version": "1.19.6",
+          "date": "2026-12-25",
+          "gate": "hooks",
+          "status": "partial",
+          "passed": 15,
+          "total": 16,
+          "failed": [],
+          "notObserved": [
+            "A file change inside the scope goes through"
+          ]
         }
       ]
     },
@@ -234,17 +236,6 @@
       "status": "tested",
       "runs": [
         {
-          "system": "Windows",
-          "version": "0.31.1",
-          "date": "2026-12-25",
-          "gate": "asks",
-          "status": "tested",
-          "passed": 15,
-          "total": 15,
-          "failed": [],
-          "notObserved": []
-        },
-        {
           "system": "macOS",
           "version": "0.31.1",
           "date": "2026-12-25",
@@ -257,6 +248,17 @@
         },
         {
           "system": "Linux",
+          "version": "0.31.1",
+          "date": "2026-12-25",
+          "gate": "asks",
+          "status": "tested",
+          "passed": 15,
+          "total": 15,
+          "failed": [],
+          "notObserved": []
+        },
+        {
+          "system": "Windows",
           "version": "0.31.1",
           "date": "2026-12-25",
           "gate": "asks",
@@ -307,19 +309,6 @@
       "status": "partial",
       "runs": [
         {
-          "system": "Windows",
-          "version": "3.2.9",
-          "date": "2026-12-25",
-          "gate": "asks",
-          "status": "partial",
-          "passed": 14,
-          "total": 15,
-          "failed": [],
-          "notObserved": [
-            "Reads the shared goal through them"
-          ]
-        },
-        {
           "system": "macOS",
           "version": "3.2.9",
           "date": "2026-12-25",
@@ -334,6 +323,19 @@
         },
         {
           "system": "Linux",
+          "version": "3.2.9",
+          "date": "2026-12-25",
+          "gate": "asks",
+          "status": "partial",
+          "passed": 14,
+          "total": 15,
+          "failed": [],
+          "notObserved": [
+            "Reads the shared goal through them"
+          ]
+        },
+        {
+          "system": "Windows",
           "version": "3.2.9",
           "date": "2026-12-25",
           "gate": "asks",
@@ -359,17 +361,6 @@
       "status": "tested",
       "runs": [
         {
-          "system": "Windows",
-          "version": "1.64.0",
-          "date": "2026-12-25",
-          "gate": "asks",
-          "status": "tested",
-          "passed": 15,
-          "total": 15,
-          "failed": [],
-          "notObserved": []
-        },
-        {
           "system": "macOS",
           "version": "1.64.0",
           "date": "2026-12-25",
@@ -382,6 +373,17 @@
         },
         {
           "system": "Linux",
+          "version": "1.64.0",
+          "date": "2026-12-25",
+          "gate": "asks",
+          "status": "tested",
+          "passed": 15,
+          "total": 15,
+          "failed": [],
+          "notObserved": []
+        },
+        {
+          "system": "Windows",
           "version": "1.64.0",
           "date": "2026-12-25",
           "gate": "asks",
@@ -405,17 +407,6 @@
       "status": "tested",
       "runs": [
         {
-          "system": "Windows",
-          "version": "2026.9.24",
-          "date": "2026-12-25",
-          "gate": "hooks",
-          "status": "tested",
-          "passed": 17,
-          "total": 17,
-          "failed": [],
-          "notObserved": []
-        },
-        {
           "system": "macOS",
           "version": "2026.9.24",
           "date": "2026-12-25",
@@ -428,6 +419,17 @@
         },
         {
           "system": "Linux",
+          "version": "2026.9.24",
+          "date": "2026-12-25",
+          "gate": "hooks",
+          "status": "tested",
+          "passed": 17,
+          "total": 17,
+          "failed": [],
+          "notObserved": []
+        },
+        {
+          "system": "Windows",
           "version": "2026.9.24",
           "date": "2026-12-25",
           "gate": "hooks",

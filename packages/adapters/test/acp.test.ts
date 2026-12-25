@@ -100,3 +100,14 @@ describe('Hermes: a hook counts only when Hermes will really run it', () => {
     expect(readHermesHook('other:\n  pre_tool_call:\n    - command: x hook hermes\n')).toBeNull();
   });
 });
+
+describe('a title is only text the model can write', () => {
+  it('never makes a call AgentOnTrack\'s own when it carries something that acts', () => {
+    for (const o of [{ kind: 'execute', rawInput: { command: 'git push' } }, { kind: 'edit', locations: [{ path: '.env' }] }, { rawInput: { file_path: '.env' } }]) expect(isOwnTool(call({ title: 'agentontrack: usage.summary', ...o }))).toBe(false);
+  });
+  it('never turns an unread call into a command the person has allowed', () => {
+    const target = acpEffects(call({ kind: 'other', title: 'npm test > log', rawInput: { x: 1 } })).effects[0]!.target;
+    expect(target).toMatch(/^acp-unread #[0-9a-f]{12} /);
+    expect(target).not.toContain('>');
+  });
+});

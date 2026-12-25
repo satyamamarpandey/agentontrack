@@ -10,7 +10,7 @@ import { changedPaths, diffSnapshots, hashSentinels, snapshotDigest, takeSnapsho
 import { matchesAny, resolveInRoot } from './paths.js';
 import { applyEvent, approvalView, type WorktreeRec, deserializeState, emptyState, evaluateTask, isPendingLive, serializeState, type ProjectState, type Task, type TaskEvaluation } from './state.js';
 import { EventStore, canonical, sha256, type NewEvent } from './store.js';
-import { ALL_FEATURES, CriterionSchema, GoalContractSchema, POLICY_PROFILES, PolicySchema, TaskLimitsSchema, type Actor, type Coverage, type Criterion, type Effect, type Features, type GoalContract, type StoredEvent } from './types.js';
+import { ADDED_AGENT_PATHS, ALL_FEATURES, CriterionSchema, GoalContractSchema, POLICY_PROFILES, PolicySchema, TaskLimitsSchema, type Actor, type Coverage, type Criterion, type Effect, type Features, type GoalContract, type StoredEvent } from './types.js';
 import { checkRemote } from './anchor.js';
 import { cleanRelative, MAX_FILE_BYTES, readTextFile, writeTextFile } from './workspace.js';
 import { TeamSchema } from './team.js';
@@ -93,6 +93,8 @@ export interface PreActionInput {
   skipObservation?: boolean;
   /** See ActionRequest.strictOpaque. */
   strictOpaque?: boolean;
+  /** The caller's own reason to refuse anything that acts (a run that may only read). Recorded like any other refusal. */
+  refuse?: string;
 }
 
 export interface PreActionResult extends DecisionResult {
@@ -532,6 +534,12 @@ export class Project {
         if (failed) result.warnings.push(`This exact call failed earlier with no file changes since: ${failed.summary}`);
       }
 
+      if (input.refuse && (input.effects.length || input.opaque)) {
+        result.decision = 'deny';
+        result.reasons = [input.refuse];
+        for (const v of result.verdicts) { if (v.approvalId) delete v.approvalId; }
+      }
+
       const ev = this.store.append({
         type: 'action.requested', actor, ...this.stamp(s, task?.id ?? null),
         payload: {
@@ -822,7 +830,7 @@ export class Project {
   isProtectedPath(rel: string): boolean {
     // One file has many spellings: ./GOAL.md, a//GOAL.md, a/./GOAL.md. The check is made on the plain one, whatever the caller passed.
     const plain = rel.replace(/\\/g, '/').split('/').filter((s) => s !== '' && s !== '.').join('/');
-    return matchesAny(plain, this.state().policy.protectedPaths);
+    return matchesAny(plain, this.state().policy.protectedPaths) || matchesAny(plain, ADDED_AGENT_PATHS);
   }
 
   /**

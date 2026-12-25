@@ -7,7 +7,7 @@ export const metadata = { title: 'Terms' };
 
 export default function Terms() {
   return (
-    <Article title="Terms" intro="Effective December 24, 2026. Please read them before you install or apply.">
+    <Article title="Terms" intro="Effective December 25, 2026. Please read them before you install or apply.">
       <p>These terms are between you and the maintainer of AgentOnTrack, Satyam Adharchandra Pandey (“we”, “us”). By installing or using AgentOnTrack, applying for early access or creating an account, you accept them. If you do not accept them, do not use it. If you use it for an organization, you confirm that you may accept them on its behalf.</p>
 
       <h2>In short</h2>
@@ -26,6 +26,7 @@ export default function Terms() {
         <li>You use Claude Code, Codex and any other agent under <b>your own account</b> and your own agreement with its provider. AgentOnTrack includes no model access and does not pool, proxy or resell it.</li>
         <li><b>You are responsible</b> for reading and following your provider's terms, usage policies and limits, and for checking that your way of using AgentOnTrack is allowed on your plan. That matters most for automated, repeated, unattended, hosted or commercial use.</li>
         <li>Neither Anthropic nor OpenAI has confirmed that its terms allow every way a tool like this can start its agent. OpenAI's documentation says the ChatGPT login Codex uses here is not permitted for commercial or hosted services. AgentOnTrack is not offered as either, and you must not use that login to build one.</li>
+        <li><b>Other agents</b> have their own conditions, and you must meet them. As read on December 25, 2026: the Qwen and Kimi subscriptions are limited to personal or interactive use; GitHub calls the way Copilot CLI is started here a public preview, with its own terms; Cursor's policy bars automated access; Gemini CLI no longer accepts free, Pro or Ultra Google sign-ins; and Anthropic restricts other tools, such as OpenCode, Goose, Cline or Hermes, from using a Claude subscription. These are our reading of pages that can change, not advice, and not every maker's page could be read in full.</li>
         <li>A provider can limit, suspend or close your account, change its terms, or charge you. Those are risks you accept, and they are between you and the provider.</li>
         <li>AgentOnTrack is an independent project. It is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or any other provider. Product names belong to their owners.</li>
       </ul>

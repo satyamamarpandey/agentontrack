@@ -19,8 +19,8 @@ const results = [];
 const record = (name, outcome, detail = '') => { results.push({ name, outcome, detail: String(detail).replaceAll(tmpdir(), '<tmp>').slice(0, 600) }); console.log(`${outcome}\t${name}\t${String(detail).slice(0, 400)}`); };
 
 const model = await startScriptedModel();
-// Resolved, because on macOS the temporary folder is reached through a link and an agent can take its own project to be outside it.
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'aot-acp-live-')));
+// Resolved, because the temporary folder is reached through a link on macOS, and by a short 8.3 name on Windows runners, and an agent can then take its own project to be outside it.
+const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'aot-acp-live-')));
 // The agent gets a home folder of its own, so nothing of the person's configuration or sign-in is read or changed.
 const home = join(dir, 'agent-home'); mkdirSync(home);
 for (const k of ['HOME', 'USERPROFILE']) process.env[k] = home;

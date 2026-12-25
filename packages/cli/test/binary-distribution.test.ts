@@ -28,8 +28,8 @@ function release(opts: { extra?: Record<string, string>; skip?: string; corrupt?
     if (r.status !== 0) throw new Error('tar failed');
     add(name, readFileSync(out));
   };
-  const base = { 'a/LICENSE': 'MIT', 'a/NOTICE': 'n', 'a/THIRD_PARTY_NOTICES.txt': 't', 'a/VERSION': '1.0.0-rc.9\n', 'a/lib/cli.mjs': 'console.log(1)' };
-  for (const p of PLATFORMS) if (p !== opts.skip) pack(`agentontrack-1.0.0-rc.9-${p}.tar.gz`, p === 'linux-x64' ? { ...base, ...opts.extra } : base);
+  const base = { 'a/LICENSE': 'MIT', 'a/NOTICE': 'n', 'a/THIRD_PARTY_NOTICES.txt': 't', 'a/VERSION': '1.0.0-rc.10\n', 'a/lib/cli.mjs': 'console.log(1)' };
+  for (const p of PLATFORMS) if (p !== opts.skip) pack(`agentontrack-1.0.0-rc.10-${p}.tar.gz`, p === 'linux-x64' ? { ...base, ...opts.extra } : base);
   pack('agentontrack-vscode.vsix', { 'extension/package.json': '{}', 'extension/LICENSE.txt': 'MIT' });
   add('install.sh', Buffer.from('#!/bin/sh\n')); add('install.ps1', Buffer.from('x'));
   if (opts.corrupt) writeFileSync(join(rel, 'install.sh'), 'tampered');

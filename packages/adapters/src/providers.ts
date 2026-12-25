@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { classifyCommand, type Effect, type Project } from '@agentontrack/core';
+import { isOwnToolName } from './acp.js';
+import { isTrusted, recordHookTrust, recordedCommand, recordCommand } from './hook-trust.js';
 
 /**
  * Versioned adapters over one engine. An adapter only translates: a host's payload into a canonical event, and a decision
@@ -101,7 +103,10 @@ export function handleProviderHook(project: Project, a: ProviderAdapter, raw: st
       return { exitCode: 0 };
     case 'pre': {
       const m = effectsFor(a, ev.tool, ev.input);
-      const r = project.preAction({ ...base, tool: ev.tool, effects: m.effects, opaque: m.opaque, coverage: 'enforced', rawInput: ev.input, skipObservation: m.readOnly });
+      // A review run of an agent started by AgentOnTrack: the start sets this for the agent, and its hook inherits it. AgentOnTrack's own
+      // state tools stay usable, so a reviewer can read the shared goal.
+      const readOnlyRun = process.env.AGENTONTRACK_READ_ONLY === '1' && !isOwnToolName(ev.tool);
+      const r = project.preAction({ ...base, tool: ev.tool, effects: m.effects, opaque: m.opaque, coverage: 'enforced', rawInput: ev.input, skipObservation: m.readOnly, ...(readOnlyRun ? { refuse: 'this run may only read' } : {}) });
       if (r.decision === 'deny') return a.deny(`AgentOnTrack denied this: ${r.reasons.join('; ')}. Do not try another way to do it.`);
       if (r.decision === 'request_approval') return a.deny(`AgentOnTrack needs human approval: ${r.reasons.join('; ')}. Do not retry or work around this. Tell the user to run ${r.approvalIds.map((i) => `agentontrack approve ${i}`).join(' && ')} in their own terminal.`);
       return a.allow();
@@ -393,6 +398,38 @@ function removeHookEntries(path: string, re: RegExp): boolean {
 }
 
 export const PROVIDERS: Record<string, ProviderAdapter> = { cursor, copilot, devin, gemini, opencode, kiro, cline };
+
+/** These two keep their hooks in a file that holds the person's other settings too, so only the hook part is compared and read. */
+const SHARED_FILE = new Set(['cursor', 'gemini']);
+/** Everything in the project that decides what AgentOnTrack runs, or lets stand as the gate, for this host. */
+function fingerprint(a: ProviderAdapter, root: string): string | null {
+  const parts: string[] = [];
+  for (const f of a.hookFiles) {
+    const path = join(root, f);
+    if (!existsSync(path)) continue;
+    let text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+    if (SHARED_FILE.has(a.id)) { try { const c = JSON.parse(text); text = JSON.stringify([c.hooks ?? null, c.hooksConfig ?? null]); } catch { /* compared whole */ } }
+    parts.push(f, text);
+  }
+  return parts.length ? parts.join('\0') : null;
+}
+/** Whether the hook in this project is the one AgentOnTrack wrote on this computer, unchanged. */
+export function providerTrusted(a: ProviderAdapter, root: string): boolean {
+  const now = fingerprint(a, root);
+  return !!now && !!recordedCommand(`provider-command:${a.id}`, root) && isTrusted(`provider:${a.id}`, root, now);
+}
+for (const a of Object.values(PROVIDERS)) {
+  const write = a.install;
+  a.install = (root, command, o) => {
+    const files = write(root, command, o);
+    // OpenCode loads every plugin in its folder, so the other version's file, which this install did not write, is removed.
+    if (a.id === 'opencode') for (const f of a.hookFiles) if (!files.includes(join(root, f))) rmSync(join(root, f), { force: true });
+    recordHookTrust(`provider:${a.id}`, root, fingerprint(a, root));
+    // What AgentOnTrack itself runs is this, never a string read back out of the project.
+    recordCommand(`provider-command:${a.id}`, root, `${command} hook ${a.id}`);
+    return files;
+  };
+}
 export const isProvider = (id: string | undefined): boolean => !!id && Object.hasOwn(PROVIDERS, id);
 export const providerInstalled = (a: ProviderAdapter, root: string) => a.hookFiles.some((f) => existsSync(join(root, f)) && (readFileSync(join(root, f), 'utf8').includes('agentontrack') || readFileSync(join(root, f), 'utf8').includes(`hook ${a.id}`)));
 
@@ -427,7 +464,8 @@ export function providerHookCommand(a: ProviderAdapter, root: string): string | 
     if (!existsSync(path)) continue;
     const text = readFileSync(path, 'utf8');
     if (f.endsWith('.json')) {
-      const stack: unknown[] = [JSON.parse(text)];
+      const parsed = JSON.parse(text);
+      const stack: unknown[] = [SHARED_FILE.has(a.id) ? parsed.hooks : parsed];
       while (stack.length) {
         const v = stack.pop();
         if (typeof v === 'string' && ends.test(v) && !v.startsWith('& ')) return v;
@@ -445,9 +483,10 @@ export function providerHookCommand(a: ProviderAdapter, root: string): string | 
 
 /** Runs the installed hook on a request it must refuse. A host that fails open cannot do this check for itself. */
 export function providerSelfTest(a: ProviderAdapter, root: string): { ok: boolean; detail: string } {
-  const command = providerHookCommand(a, root);
-  if (!command) return { ok: false, detail: `no hook is installed. Run: agentontrack install ${a.id}` };
-  const r = spawnSync(command, { shell: true, input: JSON.stringify(a.probe('agentontrack approve selftest')), encoding: 'utf8', timeout: 30_000, cwd: root });
+  if (!providerHookCommand(a, root)) return { ok: false, detail: `no hook is installed. Run: agentontrack install ${a.id}` };
+  if (!providerTrusted(a, root)) return { ok: false, detail: `the ${a.name} hook in this project was not written by AgentOnTrack on this computer, or has changed since, so it was not run. Run: agentontrack install ${a.id}` };
+  const written = recordedCommand(`provider-command:${a.id}`, root)!;
+  const r = spawnSync(a.id === 'cline' ? `${written} --event PreToolUse` : written, { shell: true, input: JSON.stringify(a.probe('agentontrack approve selftest')), encoding: 'utf8', timeout: 30_000, cwd: root, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } });
   const refused = a.id === 'cline' ? /"cancel":true/.test(r.stdout ?? '') : r.status === 2;
   return refused ? { ok: true, detail: 'The hook program ran and refused a test request' } : { ok: false, detail: `the hook program did not refuse a test request (exit ${r.status ?? 'none'}). Run: agentontrack install ${a.id}` };
 }

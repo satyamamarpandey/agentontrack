@@ -6,7 +6,7 @@ import { applyProjectFiles, planProjectFiles } from './init.js';
 
 const AGENTS = [{ id: 'claude-code', bin: 'claude' }, { id: 'codex', bin: 'codex' }, { id: 'hermes', bin: 'hermes' }] as const;
 const found = (bin: string) => {
-  const r = spawnSync(bin, ['--version'], { encoding: 'utf8', shell: true, timeout: 15_000 });
+  const r = spawnSync(bin, ['--version'], { encoding: 'utf8', shell: true, timeout: 15_000, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } });
   return r.status === 0 ? r.stdout.trim().split('\n')[0]! : null;
 };
 

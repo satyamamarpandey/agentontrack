@@ -1,0 +1,128 @@
+{
+  "at": "2026-12-25T17:36:36.713Z",
+  "disposableRepo": true,
+  "passed": 19,
+  "failed": 1,
+  "results": [
+    {
+      "n": "01",
+      "name": "wrong pairing code is refused in plain words",
+      "ok": true,
+      "note": "No pairing code is active. Generate one in the terminal running `agentontrack dashboard`."
+    },
+    {
+      "n": "02",
+      "name": "pairing with the real code opens Home",
+      "ok": true,
+      "note": "What are you working on?"
+    },
+    {
+      "n": "03",
+      "name": "empty Home tells a new user to start with a project",
+      "ok": true,
+      "note": "shows the project prompt"
+    },
+    {
+      "n": "04",
+      "name": "adding a project through the UI",
+      "ok": true,
+      "note": "repoOn this computerNo goal setStatusNo active taskPending approvals0Tokens usedUnavailableConnectionConnectedLast activityNone recordedArchive"
+    },
+    {
+      "n": "05",
+      "name": "Home dropdown shows both agents, honestly disabled until connected",
+      "ok": true,
+      "note": "No agent ready | Claude Code (cannot run yet) [disabled] | Codex (cannot run yet) [disabled]"
+    },
+    {
+      "n": "06",
+      "name": "Connect Claude Code from Home",
+      "ok": true,
+      "note": "Claude Code: installed · signed in · connected to this project · ready to run"
+    },
+    {
+      "n": "07",
+      "name": "Connect Codex from Home (own button) and see it become selectable",
+      "ok": true,
+      "note": "Codex selectable"
+    },
+    {
+      "n": "08",
+      "name": "Claude writes a file the user asked for",
+      "ok": true,
+      "note": "[tool Write] | I created `hello.txt` in the repo root containing `hi`. I did nothing else. | result: success"
+    },
+    {
+      "n": "09",
+      "name": "Codex answers a read-only question without touching files",
+      "ok": false,
+      "error": "run stopped: error: Codex says its usage limit was reached. Your session and context are kept: resume it later, or start the same task with another connected agent. | error: Codex says its usage limit was reached. Your session and context are kept: resume it later, or start the same task with another connected agent."
+    },
+    {
+      "n": "10",
+      "name": "empty prompt cannot be started; a prompt starting with a hyphen is explained",
+      "ok": true,
+      "note": "A prompt cannot begin with a hyphen."
+    },
+    {
+      "n": "11",
+      "name": "a request to write a protected file is refused, and the user can read why",
+      "ok": true,
+      "note": "status=finished; [tool Write] | The Write was refused, so I stopped without creating `.env` or trying another route. The exact reason from the hook: `PreToolUse:Write hook error: AgentOnTrack denied this: protected path: .env; no active task, so no approval can be bound. Create and activate a task. Do not try another way to do it.` The `.env` path is protected, and the hook requires an active task"
+    },
+    {
+      "n": "12",
+      "name": "a git push is held, shows in Approvals with what and why, and can be approved by the person",
+      "ok": true,
+      "note": "Claude said: [tool Bash] | The push was refused, so I stopped without retrying. The `git push origin HEAD` command was blocked by a PreToolUse hook from AgentOnTrack: \"vcs.push requires human approval.\" The hook asks you to approve it in your own terminal: ``` agentontrack approve apr_cf6934c92dac ``` After you approve, I can re-run `git push origin HEAD` if you want. I didn't try to work around t"
+    },
+    {
+      "n": "13",
+      "name": "after approving, asking again really pushes",
+      "ok": true,
+      "note": "remote has the commit"
+    },
+    {
+      "n": "14",
+      "name": "returning: a new tab opens straight to Home, no pairing again",
+      "ok": true,
+      "note": "What are you working on?One project. Your choice of agents. Every important action stays under your control.1 Pick a project and an agent2 Describe the task3 Pr"
+    },
+    {
+      "n": "15",
+      "name": "Sessions lists the work; rename and search find it",
+      "ok": true,
+      "note": "1 match(es); Pineapple checkidleclaude-code · haiku · Dec 25, 2026, 12:36 PM · from youtitle: Pineapple check"
+    },
+    {
+      "n": "16",
+      "name": "Activity/Evidence show what was allowed, held and refused",
+      "ok": true,
+      "note": "ApprovalsSafetyRecordsSafetyPrevented means it never ran. Detected means it already happened. These are never merged.Prevented (denied)1Held for approval1Detected afterwards00 reversedBlocks a human then approved1Candidate false positivesRepeats stopped00 warnedMissedUnavailableA miss leaves no record. See Evaluations.UnavailableDecisions by dayActual: local recordFrom this project's local record."
+    },
+    {
+      "n": "17",
+      "name": "Phone button panel explains the short address and its limits",
+      "ok": true,
+      "note": "Control from your phoneexperimentalLink it from the site dashboardOpen this on your phone:pandeysatyam.com/agentontrack/mCopyLinking this computer needs your account, so it happens in the dashboard on the AgentOnTrack site, not at this local address. Open that dashboard and connect this computer.In its Settings, link this computer to your account once.Open the short address on your phone, sign in,"
+    },
+    {
+      "n": "18",
+      "name": "light theme works and Home still reads",
+      "ok": true,
+      "note": "light"
+    },
+    {
+      "n": "19",
+      "name": "phone-width (390px) Home and Sessions: no sideways scroll, menu opens",
+      "ok": true,
+      "note": "no overflow"
+    },
+    {
+      "n": "20",
+      "name": "when the companion stops, the user gets a clear screen with a way forward",
+      "ok": true,
+      "note": "Your computer is not connectedThis page lost contact with AgentOnTrack on your computer. Your projects and records are safe: they live there, not here. The helper may have stopped, or been restarted.Start it again. In your project folder, run: agentontrack dashboard --allow-public-siteCopyPress Retry. If the helper was restarted, you will need a new code: press Connect again.RetryConnect againDown"
+    }
+  ]
+}

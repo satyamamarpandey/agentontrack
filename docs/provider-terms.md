@@ -1,4 +1,4 @@
-# Provider terms and how AgentOnTrack uses Claude Code and Codex
+# Provider terms and how AgentOnTrack starts coding agents
 
 Read on 2026-11-08 and 2026-11-09 from the providers' own public pages. This is the project's reading, not legal advice, not approval from either provider, and not a claim of compliance. Where a page could not be read, it says so.
 
@@ -17,9 +17,30 @@ It starts the user's own, unmodified `claude` and `codex` programs on the user's
 | Runs started from a phone | Off; refused unless a separate setting is on | Not addressed in the pages read. Anthropic offers its own Remote Control feature |
 | Hosted or commercial use | Not offered | Anthropic requires its Commercial Terms to run Claude Code in a hosted product; OpenAI says app-server authentication has never been permitted for commercial or hosted services |
 
-## Other agents (added 2026-12-25)
+## Other agents (read 2026-12-25)
 
-Agents other than Claude Code and Codex are started over the Agent Client Protocol, an interface their makers publish so that other programs can drive them. For Gemini CLI, Antigravity, Copilot CLI, OpenCode, Kiro, Devin, Qwen Code, Kimi, Mistral Vibe, Junie, Auggie and Hermes the command is in the maker's own documentation or source; for Cursor, Cline and Goose it was found only in the protocol's public registry. **Their terms of service were not read.** The same limits apply as for the two above: one run, started by a person, with the person's own sign-in, and nothing read or copied from it. Whether a given plan allows it is between the person and the maker.
+Agents other than Claude Code and Codex are started over the Agent Client Protocol, an interface their makers publish so that other programs can drive them. For Gemini CLI, Antigravity, Copilot CLI, OpenCode, Kiro, Devin, Qwen Code, Kimi, Mistral Vibe, Junie, Auggie and Hermes the command is in the maker's own documentation or source; for Cursor, Cline and Goose it was found only in the protocol's public registry. The same limits apply as for the two above: one run, started by a person, with the person's own sign-in, and nothing read or copied from it.
+
+Each maker's public terms were read and then every quote was re-checked in a second pass, both by AI agents working for this project. **This is a reading, not legal advice, and no maker has confirmed it.** Terms change; the date above is when they were read. Some pages could not be read, or were only searched by keyword rather than read end to end.
+
+No maker's text that was read bans another program from starting its unmodified command-line agent. Several limit which sign-in may be used, or for what.
+
+| Agent | What to know before you use it here | Source |
+|---|---|---|
+| Gemini CLI | Free, Google AI Pro and Ultra Google sign-ins stopped working in Gemini CLI on 18 June 2026. It needs a Gemini API key (paid API mode; Google limits it to professional or business use) or a Code Assist Standard or Enterprise licence. Google bans third-party software that reaches its services through the CLI's Google sign-in directly; a March 2026 announcement words this more broadly | [ACP mode](https://geminicli.com/docs/cli/acp-mode/), [terms](https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/resources/tos-privacy.md), [notice](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals) |
+| Antigravity CLI | Its additional terms expressly permit wrapping the unmodified program over ACP. Its sign-in may not be used outside it | [terms](https://antigravity.google/terms) |
+| Copilot CLI | GitHub documents this use. **ACP support is in public preview**, and GitHub's pre-release terms bar production use of pre-release software. Whether they reach this mode is not stated | [docs](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server), [pre-release terms](https://docs.github.com/en/site-policy/github-terms/github-pre-release-license-terms) |
+| Cursor CLI | Its acceptable use policy bars access by "automated or non-human means". A staff forum reply reads that as aimed at bots and abuse; a reply does not change the policy. Its ACP announcement names paid plans | [policy](https://cursor.com/acceptable-use-policy), [announcement](https://cursor.com/blog/jetbrains-acp) |
+| Kiro CLI | Its FAQ allows subscriptions in ACP editors and development automation, and bans harnesses that route requests outside Kiro's own programs. AgentOnTrack does not route requests | [FAQ](https://kiro.dev/faq/) |
+| Devin CLI | No client restriction found. The licence is for "internal business purposes only", so personal or hobby use is not clearly covered | [platform terms](https://cognition.com/legal/platform-terms-of-service) |
+| Qwen Code | The Qwen account subscription is for private, non-commercial use, and its terms bar bots and programmatic output. Coding Plan and Token Plan keys are for interactive use, not scripts or batches | [terms](https://qwen.ai/termsservice), [plan rules](https://www.alibabacloud.com/help/en/model-studio/coding-plan) |
+| Kimi Code CLI | The subscription is for personal, interactive use, not scripted batches or resale. The consumer terms also bar automated workflows unless Moonshot authorizes them | [guidelines](https://www.kimi.com/code/docs/en/kimi-code/community-guidelines.html), [agreement](https://www.kimi.ai/user/agreement/modelUse?version=v2) |
+| Mistral Vibe | Mistral documents ACP use. Its terms bar combining Vibe with products offered to others without written permission; whether a free launcher counts is an open question. Use from non-Mistral products may count against the API allowance | [ACP docs](https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides), [terms](https://legal.mistral.ai/terms/row-consumer-terms) |
+| Junie CLI | No client restriction found. No reselling access, and no use to build a competing product | [terms](https://www.jetbrains.com/legal/docs/toolbox/user/) |
+| Auggie CLI | No client restriction found. Internal business and software engineering purposes. Augment has announced that Auggie is moving to Harness | [terms](https://www.augmentcode.com/legal/community-terms-of-service), [announcement](https://www.augmentcode.com/blog/augment-code-next-chapter) |
+| OpenCode, Goose, Cline, Hermes | The programs are open source and document ACP use. What limits you is the model you connect them to: **Anthropic restricts third-party tools that use a Claude subscription**, and Google restricts borrowed Gemini CLI or Antigravity sign-ins. Their makers' own hosted services have their own terms. Cline's accounts and ClinePass end on 15 January 2027 | [Anthropic](https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account), [Google](https://blog.google/innovation-and-ai/technology/developers-tools/google-ai-ultra-eligible-coding-agents/), [Cline](https://docs.cline.bot/joining-replit.md) |
+
+**Hermes and Claude Code:** by default Hermes can use a Claude Code sign-in already on the computer, even with API key variables removed. Setting `auth.adopt_external_logins: false` in Hermes's config stops that ([Hermes providers](https://hermesagent.com/docs/integrations/providers)).
 
 ## Open questions (to be put to the providers; answers will be recorded here)
 

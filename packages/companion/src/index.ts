@@ -14,7 +14,7 @@ import { planFacts as planFactsOf, planView as planViewOf } from './plan-view.js
 import { makeExecutor, snapshotOf, stillTheSameFolder } from './remote-actions.js';
 import { terminate, type Killable } from './terminate.js';
 import { AcpRun } from './acp-run.js';
-import { addOwnAgent, askOnlyNotice, loadOwnAgents, removeOwnAgent, connectHooks, gateKind, gateNow, gateSelfTest, hermesStep, programOf, setAskConnected, stateServer } from './agent-gate.js';
+import { addOwnAgent, askOnlyNotice, loadOwnAgents, removeOwnAgent, connectHooks, gateKind, gateNow, gateSelfTest, hermesStep, probeEnv, programOf, setAskConnected, stateServer } from './agent-gate.js';
 import { IdempotencyStore } from './idempotency.js';
 import { loadRemote, newRemoteFile, Refusal, revokeInFile, saveRemote, unlinkFile, type RemoteFile } from './remote-host.js';
 import { RemoteService } from './remote-service.js';
@@ -86,7 +86,7 @@ export interface Companion {
 }
 
 interface Session { tokenHash: string; csrf: string; createdAt: number; expiresAt: number; userAgent: string; origin?: string; surface?: 'editor'; terminalFailures?: number; fileGrant?: { project: string; until: number } }
-interface Run { limitReached?: boolean; id: string; project: string; child: { kill: () => unknown; pid?: number | undefined }; started: number; events: string[]; status: string; runtime?: string; sessionId?: string; linkedProvider?: string }
+interface Run { limitReached?: boolean; id: string; project: string; child: { kill: () => unknown; pid?: number | undefined; /** Ends it at once, where kill() asks first. Used at shutdown. */ end?: () => void }; started: number; events: string[]; status: string; runtime?: string; sessionId?: string; linkedProvider?: string }
 
 /** Ends an agent and the programs it started. A bare kill() leaves those running. */
 /** At most this many agent processes run at once across every way of starting one (dashboard, sessions, phone, plan phases, cross-review). */
@@ -236,7 +236,7 @@ function runGit(args: string[]): Promise<{ ok: boolean; message: string }> {
 }
 
 function detectVersionArgs(cmd: string, args: string[]): string | null {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 8000, shell: process.platform === 'win32' });
+  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 8000, shell: process.platform === 'win32', env: probeEnv() });
   return r.status === 0 ? r.stdout.trim().split('\n')[0]!.slice(0, 80) : null;
 }
 
@@ -245,7 +245,7 @@ const PROBE_TTL_MS = 60_000;
 /** The same probe without blocking: used to refresh an expired answer while the request is served from the old one. */
 function probeAsync(cmd: string, args: string[], timeout: number, pick: (stdout: string, stderr: string) => string | null): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { encoding: 'utf8', timeout, shell: process.platform === 'win32', windowsHide: true }, (err, stdout, stderr) => resolve(err ? null : pick(String(stdout), String(stderr))));
+    execFile(cmd, args, { encoding: 'utf8', timeout, shell: process.platform === 'win32', windowsHide: true, env: probeEnv() }, (err, stdout, stderr) => resolve(err ? null : pick(String(stdout), String(stderr))));
   });
 }
 const firstLine = (stdout: string) => stdout.trim().split('\n')[0]!.slice(0, 80) || null;
@@ -359,7 +359,7 @@ function runtimeList(root: string | undefined, claudeOverride = false, codexOver
 /** Reports login state without ever reading credentials: only the official CLI's own status command. */
 /** Asks Codex itself (`codex login status`); never reads its login files. Wording seen on a real login: 'Logged in using ChatGPT'. */
 function codexLoginText(): string | null {
-  const r = spawnSync('codex', ['login', 'status'], { encoding: 'utf8', timeout: 10_000, shell: process.platform === 'win32' });
+  const r = spawnSync('codex', ['login', 'status'], { encoding: 'utf8', timeout: 10_000, shell: process.platform === 'win32', env: probeEnv() });
   return r.status === 0 ? `${r.stdout}${r.stderr}`.trim().slice(0, 200) : null;
 }
 
@@ -370,7 +370,7 @@ function parseClaudeAuth(text: string | null): { authenticated: boolean; method:
   } catch { return { authenticated: false, method: null, subscription: null }; }
 }
 function claudeAuthRaw(): string | null {
-  const r = spawnSync('claude', ['auth', 'status'], { encoding: 'utf8', timeout: 10_000, shell: process.platform === 'win32' });
+  const r = spawnSync('claude', ['auth', 'status'], { encoding: 'utf8', timeout: 10_000, shell: process.platform === 'win32', env: probeEnv() });
   return r.status === 0 ? String(r.stdout).slice(0, 2000) || null : null;
 }
 
@@ -1171,7 +1171,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
         else if (ev.kind === 'turn' && ev.status === 'failed') failed = true;
       },
     });
-    run.child = { kill: () => { if (run.status === 'running') run.status = 'stopped'; void server.interrupt(); } };
+    run.child = { kill: () => { if (run.status === 'running') run.status = 'stopped'; void server.interrupt(); }, end: () => { if (run.status === 'running') run.status = 'stopped'; server.kill(); } };
     void (async () => {
       let outcome: 'completed' | 'interrupted' | 'failed' = 'failed';
       try {
@@ -1217,9 +1217,11 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     const att = attachmentsFor(p, input.attachments);
     const run: Run = { id: `run_${randomBytes(5).toString('hex')}`, project: entry.id, child: { kill: () => {} }, started: Date.now(), events: newRunLines(), status: 'running' };
     const env = agentEnv(process.env, paidApi);
+    // Said only by this start. A review run's hook refuses anything but reading, where the agent passes this on to it.
+    delete env.AGENTONTRACK_READ_ONLY;
     const acp = new AcpRun({
       agent: id, gate, p, cwd: where.cwd, command: opts.acpCommands?.[id] ?? [bin!, ...a.args], model: input.model, readOnly: input.policy === 'read-only',
-      env: { ...(paidApi ? env : dropKeyVars(env)), ...(id === 'gemini' ? envCfg.keysFor('gemini') : {}), ...a.env, AGENTONTRACK_ROOT: entry.root },
+      env: { ...(paidApi ? env : dropKeyVars(env)), ...(id === 'gemini' ? envCfg.keysFor('gemini') : {}), ...a.env, AGENTONTRACK_ROOT: entry.root, ...(input.policy === 'read-only' ? { AGENTONTRACK_READ_ONLY: '1' } : {}) },
       mcpServers: stateServer(id, entry.root, ownHookCommand()), ...(resumeSessionId ? { resume: resumeSessionId } : {}),
       say: (line) => { run.events.push(line); }, isRunning: () => run.status === 'running', onSession: (sid) => linkSession(p, run, sid),
       onCommands: (commands) => { inits.push({ agent: id, model: null, commands, at: Date.now() }); if (inits.length > 20) inits.shift(); },
@@ -1228,7 +1230,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     });
     runs.set(run.id, run);
     p.store.append({ type: 'run.started', actor: { kind: 'human' }, payload: { id: run.id, runtime: id, transport: 'acp', gate, ...(input.worktreeId ? { worktreeId: input.worktreeId } : {}), model: input.model, ...(resumeSessionId ? { resumedSession: resumeSessionId } : {}), ...(input.resumeRunId ? { resumedFrom: input.resumeRunId } : {}), ...(meta?.planId ? { planId: meta.planId, phaseId: meta.phaseId } : {}), ...(meta?.source ? { source: meta.source } : {}), maxMinutes: input.maxMinutes, promptSha256: hash(input.prompt), ...(input.policy !== 'standard' ? { policy: input.policy } : {}), costLimit: 'not enforceable: this agent reports no spend here, so only the time limit bounds this run' } });
-    run.child = { kill: () => { if (run.status === 'running') run.status = 'stopped'; acp.stop(); } };
+    run.child = { kill: () => { if (run.status === 'running') run.status = 'stopped'; acp.stop(); }, end: () => { if (run.status === 'running') run.status = 'stopped'; acp.killNow(); } };
     void (async () => {
       const r = await acp.run(input.prompt + attachmentNote(att));
       try {
@@ -2109,7 +2111,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       closing = true;
       for (const c of continuing.values()) c.cancel = true;
       try { await remote?.stop(); } catch { /* closing */ }
-      for (const r of runs.values()) { if (r.status === 'running') killChild(r.child); }
+      for (const r of runs.values()) { if (r.child.end) r.child.end(); else if (r.status === 'running') killChild(r.child); }
       try { catalogServer?.kill(); } catch { /* closing */ }
       for (const t of streams) clearInterval(t);
       server.closeAllConnections();

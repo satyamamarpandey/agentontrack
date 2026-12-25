@@ -1,8 +1,8 @@
 // REAL agent programs, started by the REAL companion over the Agent Client Protocol, with a scripted model and no account.
 // The program, its permission requests, its shell and git are real. The model is not: this tests the agent program and the gate, never how a model behaves.
 // Usage: node benchmarks/live/acp-checks.mjs <opencode|gemini|qwen|copilot|cline|kimi|goose>   (the program must be on PATH)
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ACP_AGENTS, hermesHookConfig } from '../../packages/adapters/dist/index.js';
@@ -19,7 +19,8 @@ const results = [];
 const record = (name, outcome, detail = '') => { results.push({ name, outcome, detail: String(detail).replaceAll(tmpdir(), '<tmp>').slice(0, 600) }); console.log(`${outcome}\t${name}\t${String(detail).slice(0, 400)}`); };
 
 const model = await startScriptedModel();
-const dir = mkdtempSync(join(tmpdir(), 'aot-acp-live-'));
+// Resolved, because on macOS the temporary folder is reached through a link and an agent can take its own project to be outside it.
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'aot-acp-live-')));
 // The agent gets a home folder of its own, so nothing of the person's configuration or sign-in is read or changed.
 const home = join(dir, 'agent-home'); mkdirSync(home);
 for (const k of ['HOME', 'USERPROFILE']) process.env[k] = home;
@@ -38,7 +39,8 @@ const hermesConfig = (withHook) => {
   if (!withHook) return;
   // The person's own acceptance of the hook, with the command the product gives them.
   const step = async () => (await api('/api/agents/hermes/connect', {})).body.manual?.text;
-  return step().then((cmd) => { const [bin, ...args] = cmd.split(' '); spawnSync(bin, args, { cwd: dir, shell: process.platform === 'win32', encoding: 'utf8', input: '', timeout: 120_000 }); });
+  return step().then((cmd) => { const [bin, ...args] = cmd.split(' '); // Waited for without blocking: the companion shares this thread.
+    return new Promise((done) => { const c = spawn(bin, args, { cwd: dir, shell: process.platform === 'win32', stdio: 'ignore', timeout: 120_000 }); c.on('close', done); c.on('error', done); }); });
 };
 const SETUP = {
   opencode: () => { process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ model: 'scripted/scripted', provider: { scripted: { npm: '@ai-sdk/openai-compatible', options: { baseURL: `${model.url}/v1`, apiKey: 'scripted' }, models: { scripted: { name: 'scripted', tool_call: true } } } }, permission: { edit: 'ask', bash: 'ask' }, autoupdate: false, share: 'disabled' }); },

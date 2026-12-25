@@ -20,7 +20,7 @@ function startTest(id: string): { badge: string; tone: 'good' | 'warn' | 'muted'
   if (a.status === 'tested') return { badge: 'Start tested', tone: 'good', text: `The real program with a scripted model. ${where}.` };
   if (a.status === 'sign-in-needed') return { badge: 'Start tested up to sign-in', tone: 'warn', text: 'The real program started and asked for its maker\'s own sign-in. Nothing after that has been tested.' };
   if (a.status === 'not-tested') return { badge: 'Start not tested', tone: 'muted', text: `The start command comes from ${a.commandSource.kind === 'maker' ? 'the maker\'s own documentation' : 'the public list of agents for this protocol'}. We have never run it.` };
-  return { badge: 'Start partly tested', tone: 'warn', text: `The real program with a scripted model. ${where}. Not seen: ${a.runs.flatMap((r) => [...r.failed, ...r.notObserved]).join('; ')}.` };
+  return { badge: 'Start partly tested', tone: 'warn', text: `The real program with a scripted model. ${where}. Not seen: ${[...new Set(a.runs.flatMap((r) => [...r.failed, ...r.notObserved]))].join('; ')}.` };
 }
 
 const HOST_FAIL_MODE: Record<string, string> = {

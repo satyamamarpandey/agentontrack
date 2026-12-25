@@ -26,6 +26,7 @@ Website and accounts only; the desktop program is unchanged from rc.7.
 - **Dependencies:** `websocket-driver` (one critical and seven high advisories) and `semver` (one moderate) moved to fixed versions. Both arrive through other packages; the website never loads the first.
 - **No more wait on "Connecting…" after pairing.** The first check for installed agents ran one program after another in the companion's only thread, so every other request waited for it. The checks now run side by side in the background, and Home says "Checking agents…" until they answer.
 - **Unnamed sessions can be told apart** in Recent sessions: "Claude Code · 9:19 PM" instead of the same title on every row. A search with no match no longer lists three empty sections under the message.
+- **`agentontrack self uninstall --purge` deletes everything again.** It left `hook-trust.json`, `remote.json` (the phone link's keys, if one was ever set up) and `remote-idem.json` behind. Found by the clean-install test of the first rc.9 build, which was not published. A test now compares the list with what the code writes.
 - Screenshots and the tour were recorded again from the current build.
 
 ## 1.0.0-rc.9 (candidate; security fixes from the 2026-11-19 audit; desktop only)

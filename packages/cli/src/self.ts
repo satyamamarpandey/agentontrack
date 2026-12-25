@@ -14,7 +14,9 @@ const current = () => join(appDir(), 'current');
 const versionsDir = () => join(appDir(), 'versions');
 const statePath = () => join(appDir(), 'install.json');
 const PATH_MARKER = '# agentontrack path';
-const DATA_ITEMS = ['projects', 'witness', 'registry.json', 'settings.json', 'feedback.jsonl'];
+/** Everything AgentOnTrack writes in its home folder, for --purge on every system. purge-list.test.ts fails when the code writes a file that is not named here. */
+export const DATA_FOLDERS = ['projects', 'witness'];
+export const DATA_FILES = ['registry.json', 'settings.json', 'feedback.jsonl', 'hook-trust.json', 'remote.json', 'remote-idem.json'];
 
 /** A version becomes a folder name, so it must not be able to name anything else. */
 function checkVersion(v: string): string {
@@ -55,8 +57,8 @@ function writeLaunchers(): void {
     'rmdir "%~dp0..\\current" 2>nul',
     'rmdir /s /q "%~dp0..\\versions" 2>nul',
     'if exist "%~dp0..\\uninstall-purge" (',
-    '  for %%i in (projects witness) do rmdir /s /q "%~dp0..\\..\\%%i" 2>nul',
-    '  for %%i in (registry.json settings.json feedback.jsonl) do del /q "%~dp0..\\..\\%%i" 2>nul',
+    `  for %%i in (${DATA_FOLDERS.join(' ')}) do rmdir /s /q "%~dp0..\\..\\%%i" 2>nul`,
+    `  for %%i in (${DATA_FILES.join(' ')}) do del /q "%~dp0..\\..\\%%i" 2>nul`,
     ')',
     '(goto) 2>nul & rmdir /s /q "%~dp0.." & rmdir "%~dp0..\\.." 2>nul & ver>nul',
     '',
@@ -162,7 +164,7 @@ function uninstall(purge: boolean): void {
     rmSync(target, { recursive: true, force: true, maxRetries: 3 });
     if (purge) {
       // Only what AgentOnTrack made, so a home folder pointed somewhere shared loses nothing else.
-      for (const item of DATA_ITEMS) rmSync(join(home, item), { recursive: true, force: true, maxRetries: 3 });
+      for (const item of [...DATA_FOLDERS, ...DATA_FILES]) rmSync(join(home, item), { recursive: true, force: true, maxRetries: 3 });
       try { rmdirSync(home); } catch { say(`Left ${home} in place, since it holds other files.`); }
     }
   }

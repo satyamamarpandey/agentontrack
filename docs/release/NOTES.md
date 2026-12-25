@@ -29,6 +29,7 @@ The version must be given. The installer checks the download against `SHA256SUMS
 - **Codex:** a file edit is judged by the files it touches (before, Codex could edit any file, including its own hook file, without a decision on which one); a command AgentOnTrack cannot read is held for an approval bound to that exact command; tools that run outside the gate are switched off for the run, and Codex is not started if one cannot be. Codex installed with npm now starts on Windows, and uses its own default model.
 - **A quoted Windows program path no longer hides the command** (`"C:\...\powershell.exe" -Command 'git push'` is a push).
 - **Home** is the first screen: pick a project and an agent, describe the task, press Start. Every installed agent is listed, with the reason when one cannot run yet and its own Connect button. A Phone button shows the short address of the experimental phone page.
+- **Delete everything means everything:** `self uninstall --purge` also removes `hook-trust.json` and the phone link's `remote.json` keys, which it used to leave behind.
 - **Dependencies:** `websocket-driver` and `semver` updated past their published advisories (both came in through other packages).
 - **Model roles:** Plan, Build, Review and Verify as four stages, each started by you with the agent and model you pick, with the model the agent reported recorded beside your choice. A Fable model, which may charge usage credits on top of a subscription, is refused unless you accept that for the run.
 

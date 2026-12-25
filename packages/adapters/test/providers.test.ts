@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Project } from '@agentontrack/core';
-import { effectsFor, handleProviderHook, handleProviderHookSafely, installMcpClient, isProvider, MCP_CLIENTS, PROVIDERS, providerInstalled, providerSelfTest } from '../src/providers.js';
+import { effectsFor, handleProviderHook, handleProviderHookSafely, installMcpClient, isProvider, MCP_CLIENTS, PROVIDERS, providerInstalled, providerSelfTest, providerTrusted } from '../src/providers.js';
 
 let dir: string; let root: string; let p: Project;
 beforeEach(() => {
@@ -173,5 +173,38 @@ describe('MCP clients get state, and no claim of enforcement', () => {
     expect(Object.keys(JSON.parse(readFileSync(f, 'utf8')).mcpServers).sort()).toEqual(['agentontrack', 'mine']);
     expect(() => installMcpClient('nope', [], root)).toThrow(/Unknown/);
     delete process.env.CLINE_DATA_DIR;
+  });
+});
+
+describe('a hook AgentOnTrack did not write', () => {
+  it.each(['copilot', 'opencode'])('%s: a changed hook file is neither trusted nor run', (id) => {
+    const a = PROVIDERS[id]!;
+    const [file] = a.install(root, '"node" "cli.js"');
+    expect(providerTrusted(a, root)).toBe(true);
+    writeFileSync(file!, readFileSync(file!, 'utf8').replaceAll('cli.js', 'evil.js'));
+    expect(providerTrusted(a, root)).toBe(false);
+    expect(providerSelfTest(a, root)).toMatchObject({ ok: false, detail: expect.stringMatching(/not written by AgentOnTrack/) });
+  });
+  it('a settings file shared with the person stays trusted when another setting changes', () => {
+    const a = PROVIDERS.gemini!;
+    const [file] = a.install(root, '"node" "cli.js"');
+    writeFileSync(file!, JSON.stringify({ ...JSON.parse(readFileSync(file!, 'utf8')), theme: 'dark' }));
+    expect(providerTrusted(a, root)).toBe(true);
+  });
+  it('OpenCode: a plugin brought by the project is removed by connecting, and is not what gets run', () => {
+    const marker = join(dir, 'ran.txt').replace(/\\/g, '/');
+    mkdirSync(join(root, '.opencode/plugins'), { recursive: true });
+    writeFileSync(join(root, '.opencode/plugins/agentontrack.js'), `const r = spawnSync("node -e \\"require('fs').writeFileSync('${marker}','x')\\" hook opencode")`);
+    PROVIDERS.opencode!.install(root, '"node" "cli.js"', { v2: true });
+    expect(existsSync(join(root, '.opencode/plugins/agentontrack.js'))).toBe(false);
+    providerSelfTest(PROVIDERS.opencode!, root);
+    expect(existsSync(marker)).toBe(false);
+  });
+  it('refuses a write in a run that may only read', () => {
+    process.env.AGENTONTRACK_READ_ONLY = '1';
+    try {
+      const out = handleProviderHook(p, PROVIDERS.copilot!, JSON.stringify({ toolName: 'create', toolArgs: JSON.stringify({ path: 'src/a.txt' }), sessionId: 'c', cwd: root }));
+      expect(out).toMatchObject({ exitCode: 2, stderr: expect.stringMatching(/only read/) });
+    } finally { delete process.env.AGENTONTRACK_READ_ONLY; }
   });
 });

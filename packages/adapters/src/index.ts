@@ -1,10 +1,10 @@
 import { isOwnToolName } from './acp.js';
+import { hasTrust, isTrusted, recordHookTrust } from './hook-trust.js';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { agentontrackHome, classifyCommand, type Coverage, type Effect, type Project } from '@agentontrack/core';
+import { dirname, join } from 'node:path';
+import { classifyCommand, type Coverage, type Effect, type Project } from '@agentontrack/core';
 import * as z from 'zod/v4';
 
 export type RuntimeId = 'claude-code' | 'codex' | 'hermes';
@@ -240,7 +240,7 @@ function handleHermesHook(project: Project, rawStdin: string): HookOutput {
     case 'pre_tool_call': {
       const tool = p.tool_name ?? '';
       const m = mapHermesTool(tool, p.tool_input);
-      const r = project.preAction({ ...base, tool, effects: m.effects, opaque: m.opaque, coverage: m.coverage, rawInput: p.tool_input, skipObservation: !!m.readOnlyTool });
+      const r = project.preAction({ ...base, tool, effects: m.effects, opaque: m.opaque, coverage: m.coverage, rawInput: p.tool_input, skipObservation: !!m.readOnlyTool, ...(process.env.AGENTONTRACK_READ_ONLY === '1' ? { refuse: 'this run may only read' } : {}) });
       if (r.decision === 'deny') return block(`AgentOnTrack denied this: ${r.reasons.join('; ')}`);
       if (r.decision === 'request_approval') return block(`AgentOnTrack needs human approval: ${r.reasons.join('; ')}. Ask the user to run: ${r.approvalIds.map((i) => `agentontrack approve ${i}`).join(' && ')}, then retry.`);
       return { exitCode: 0 };
@@ -354,26 +354,6 @@ const isOurs = (h: any) => typeof h?.command === 'string' && HOOK_COMMAND.test(h
  * agent whose write was approved, can put any command there that merely looks like ours. Such a command is never run by AgentOnTrack and never
  * counts as "connected": only the exact command recorded here, in AgentOnTrack's own data folder (which agents are denied), does.
  */
-const trustFile = () => join(agentontrackHome(), 'hook-trust.json');
-const fold = (p: string) => {
-  let r: string;
-  try { r = realpathSync.native(resolve(p)); } catch { r = resolve(p); }
-  r = r.split('\\').join('/');
-  return process.platform === 'win32' || process.platform === 'darwin' ? r.toLowerCase() : r;
-};
-const trustKey = (runtime: string, root: string) => `${runtime} ${fold(root)}`;
-const digest = (command: string) => createHash('sha256').update(command, 'utf8').digest('hex');
-function readTrust(): Record<string, string> {
-  try { const t = JSON.parse(readFileSync(trustFile(), 'utf8')); return t && typeof t === 'object' && !Array.isArray(t) ? t : {}; } catch { return {}; }
-}
-function recordHookTrust(runtime: string, root: string, command: string | null): void {
-  const t = readTrust();
-  if (command === null) delete t[trustKey(runtime, root)]; else t[trustKey(runtime, root)] = digest(command);
-  mkdirSync(agentontrackHome(), { recursive: true });
-  const tmp = `${trustFile()}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(t, null, 1)}\n`);
-  renameSync(tmp, trustFile());
-}
 /** The AgentOnTrack hook command in this project's hook file, but only if it is the one AgentOnTrack wrote there on this computer. */
 function trustedHookCommand(runtime: 'claude-code' | 'codex', root: string): { command: string | null; present: boolean } {
   const path = configPath(runtime, root);
@@ -383,8 +363,7 @@ function trustedHookCommand(runtime: 'claude-code' | 'codex', root: string): { c
     ours = Object.values<any>(JSON.parse(readFileSync(path, 'utf8')).hooks ?? {}).flatMap((groups) => (Array.isArray(groups) ? groups : []).flatMap((g: any) => g?.hooks ?? [])).filter(isOurs).map((h: any) => h.command as string);
   } catch { return { command: null, present: false }; }
   if (!ours.length) return { command: null, present: false };
-  const want = readTrust()[trustKey(runtime, root)];
-  return { command: want && ours.every((c) => digest(c) === want) ? ours[0]! : null, present: true };
+  return { command: ours.every((c) => isTrusted(runtime, root, c)) ? ours[0]! : null, present: true };
 }
 const UNTRUSTED = 'This project has a hook file that AgentOnTrack did not write on this computer, so its command was not run';
 
@@ -396,7 +375,7 @@ const UNTRUSTED = 'This project has a hook file that AgentOnTrack did not write 
  */
 export function adoptHookTrust(runtime: 'claude-code' | 'codex', root: string, ownCommands: string[]): boolean {
   const path = configPath(runtime, root);
-  if (!existsSync(path) || readTrust()[trustKey(runtime, root)]) return false;
+  if (!existsSync(path) || hasTrust(runtime, root)) return false;
   let ours: string[];
   try {
     ours = Object.values<any>(JSON.parse(readFileSync(path, 'utf8')).hooks ?? {}).flatMap((groups) => (Array.isArray(groups) ? groups : []).flatMap((g: any) => g?.hooks ?? [])).filter(isOurs).map((h: any) => h.command as string);

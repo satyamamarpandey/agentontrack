@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
-import { ACP_AGENTS, agentName, type OwnAgent, setOwnAgents, hermesGate, hermesHookConfig, hermesSelfTest, type McpServer, PROVIDERS, providerInstalled, providerSelfTest, resolveOnWindows } from '@agentontrack/adapters';
+import { ACP_AGENTS, agentName, type OwnAgent, setOwnAgents, hermesGate, hermesHookConfig, hermesSelfTest, type McpServer, PROVIDERS, providerInstalled, providerSelfTest, providerTrusted, resolveOnWindows } from '@agentontrack/adapters';
 import { agentontrackHome } from '@agentontrack/core';
 import type { AcpGate } from './acp-run.js';
 
@@ -26,7 +26,7 @@ export function setAskConnected(id: string, root: string, on: boolean): void {
 const ownFile = () => join(agentontrackHome(), 'own-agents.json');
 export function loadOwnAgents(): OwnAgent[] {
   let list: OwnAgent[] = [];
-  try { const o = JSON.parse(readFileSync(ownFile(), 'utf8')); if (Array.isArray(o)) list = o.filter((a) => typeof a?.id === 'string' && typeof a.name === 'string' && Array.isArray(a.command) && a.command.every((x: unknown) => typeof x === 'string')); } catch { /* none added */ }
+  try { const o = JSON.parse(readFileSync(ownFile(), 'utf8')); if (Array.isArray(o)) list = o.filter((a) => typeof a?.id === 'string' && typeof a.name === 'string' && Array.isArray(a.command) && a.command.every((x: unknown) => typeof x === 'string') && (isAbsolute(a.command[0] ?? '') || !/[\\/]/.test(a.command[0] ?? ''))); } catch { /* none added */ }
   setOwnAgents(list);
   return list;
 }
@@ -35,6 +35,8 @@ const saveOwn = (list: OwnAgent[]) => { mkdirSync(dirname(ownFile()), { recursiv
 export function addOwnAgent(name: string, commandLine: string): OwnAgent {
   const command = splitCommand(commandLine);
   if (!command.length) throw new Error('Say which program to start');
+  // A relative address would be looked for in one folder and started from another, the project, where an agent can write.
+  if (/[\\/]/.test(command[0]!) && !isAbsolute(command[0]!)) throw new Error('Give a program on your PATH, or its full address, not a relative one');
   if (!onPath(command[0]!)) throw new Error(`${command[0]} was not found on this computer. Give a program on your PATH, or its full address in quotes`);
   const list = loadOwnAgents();
   const base = `own-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 18).replace(/-$/, '') || 'agent'}`;
@@ -43,7 +45,13 @@ export function addOwnAgent(name: string, commandLine: string): OwnAgent {
   saveOwn([...list, a]);
   return a;
 }
-export const removeOwnAgent = (id: string): void => saveOwn(loadOwnAgents().filter((a) => a.id !== id));
+export function removeOwnAgent(id: string): void {
+  // Its connections go from every project: a later agent can take the same name, and must not inherit them.
+  const all = load();
+  for (const k of Object.keys(all)) { delete all[k]![id]; if (!Object.keys(all[k]!).length) delete all[k]; }
+  if (existsSync(file())) writeFileSync(file(), JSON.stringify(all, null, 2) + '\n', { mode: 0o600 });
+  saveOwn(loadOwnAgents().filter((a) => a.id !== id));
+}
 
 /**
  * Agents whose own hook was seen deciding actions while they were started over the protocol (benchmarks/results/acp-certification.json). Having a hook is not
@@ -58,7 +66,7 @@ export function gateNow(id: string, root: string, worktree = false): AcpGate | n
   // Hermes keeps its hooks with the person, not the project, so they also hold in a worktree. It asks only about commands it finds dangerous, so its own
   // requests are never accepted as the gate.
   if (id === 'hermes') return hermesGate().ok ? 'hooks' : null;
-  if (!worktree && gateKind(id) === 'hooks') return providerInstalled(PROVIDERS[id]!, root) ? 'hooks' : null;
+  if (!worktree && gateKind(id) === 'hooks') return providerInstalled(PROVIDERS[id]!, root) && providerTrusted(PROVIDERS[id]!, root) ? 'hooks' : null;
   return askConnected(id, root) ? 'asks' : null;
 }
 
@@ -80,10 +88,13 @@ export function hermesStep(selfCommand: string): ManualStep | null {
   return { file: g.configFile, text: hermesHookConfig(selfCommand), say };
 }
 
+/** For running a program by its bare name: on Windows a shell would otherwise take a file of that name in the current folder first. */
+export const probeEnv = (): NodeJS.ProcessEnv => ({ ...process.env, NoDefaultCurrentDirectoryInExePath: '1' });
+
 export function connectHooks(id: string, root: string, selfCommand: string): string[] {
   const a = PROVIDERS[id]!;
   // OpenCode's two versions load different plugins, and the wrong one is silently ignored.
-  const v = id === 'opencode' ? /(\d+)\.\d+/.exec(spawnSync(a.bin, a.versionArgs, { encoding: 'utf8', timeout: 15_000, shell: process.platform === 'win32' }).stdout ?? '') : null;
+  const v = id === 'opencode' ? /(\d+)\.\d+/.exec(spawnSync(a.bin, a.versionArgs, { encoding: 'utf8', timeout: 15_000, shell: process.platform === 'win32', env: probeEnv() }).stdout ?? '') : null;
   return a.install(root, `${selfCommand} --root "${root.replace(/\\/g, '/')}"`, { v2: !!v && Number(v[1]) >= 2 });
 }
 
@@ -114,4 +125,15 @@ export function stateServer(id: string, root: string, selfCommand: string): McpS
   return [{ name: 'agentontrack', command, args: [...args, 'mcp', id], env: [{ name: 'AGENTONTRACK_ROOT', value: root }, ...(home ? [{ name: 'AGENTONTRACK_HOME', value: home }] : [])] }];
 }
 
-export const askOnlyNotice = (id: string): string => `${Object.hasOwn(PROVIDERS, id) ? `${agentName(id)}'s hook has not been seen working when AgentOnTrack starts it` : `${agentName(id)} has no AgentOnTrack hook`}, so nothing checks an action before it happens except ${agentName(id)}'s own request for permission. If it acts without asking, AgentOnTrack finds out when the action is reported, and ends the run if the policy did not allow it. The action may already have happened.`;
+/** A condition of the maker's that decides whether a person may use the agent this way, read on 2026-12-25 (docs/provider-terms.md). */
+const MAKER_TERMS: Record<string, string> = {
+  gemini: 'Google stopped accepting free, Pro and Ultra sign-ins in Gemini CLI: it needs an API key or a Code Assist licence.',
+  cursor: 'Cursor\'s acceptable use policy bars automated access; read it for your plan.',
+  devin: 'Cognition licenses Devin for internal business purposes only.',
+  qwen: 'The Qwen subscription is for private, non-commercial use, and plan keys are for interactive use only.',
+  kimi: 'The Kimi Code subscription is for personal, interactive use only.',
+  vibe: 'Mistral\'s terms restrict combining Vibe with products offered to others, and runs started here may be billed as API use.',
+  cline: 'If Cline uses your Claude or Gemini subscription, that company\'s rules apply and may not allow it.',
+  goose: 'If Goose uses your Claude or Gemini subscription, that company\'s rules apply and may not allow it.',
+};
+export const askOnlyNotice = (id: string): string => `${Object.hasOwn(PROVIDERS, id) ? `${agentName(id)}'s hook has not been seen working when AgentOnTrack starts it` : `${agentName(id)} has no AgentOnTrack hook`}, so nothing checks an action before it happens except ${agentName(id)}'s own request for permission. If it acts without asking, AgentOnTrack finds out when the action is reported, and ends the run if the policy did not allow it. The action may already have happened.${MAKER_TERMS[id] ? ` ${MAKER_TERMS[id]}` : ''}`;

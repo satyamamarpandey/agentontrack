@@ -87,7 +87,7 @@ function selfCommand(): string {
 }
 
 const toolVersion = (cmd: string) => {
-  const v = spawnSync(cmd.includes(' ') ? cmd : `${cmd} --version`, { encoding: 'utf8', shell: true, timeout: 15_000 });
+  const v = spawnSync(cmd.includes(' ') ? cmd : `${cmd} --version`, { encoding: 'utf8', shell: true, timeout: 15_000, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } });
   return v.status === 0 ? v.stdout.trim().split('\n')[0]! : null;
 };
 

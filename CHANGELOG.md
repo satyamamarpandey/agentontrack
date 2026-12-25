@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased: many agents, one project (source only, not in a download)
+## 1.0.0-rc.10 (pre-release): many agents, one project
 
+- **Fixed before publication, from a review of this code by separate AI reviewers, run by the project (not an independent audit).** Starting OpenCode or Copilot from the dashboard ran a hook command read from the project's own files, so a cloned repository could run code on Start; only the command AgentOnTrack recorded when it installed the hook is run now. A title alone could pass a call off as AgentOnTrack's own state tool. An action that failed, ran after being declined, or changed after being approved was not judged. A review run did not stop a hooked agent from writing. On Windows a program of the same name in the project folder could be run for a version check. Closing the dashboard could leave an agent's programs running. Settings files of the newer agents were not protected under a policy saved by an earlier version. None of the dashboard start path was in an earlier download.
+- **If you installed hooks for Cursor, Copilot, Gemini, OpenCode, Devin, Kiro or Cline with an earlier version, install them once more** (`agentontrack install <agent>`, or Connect in the dashboard). AgentOnTrack can no longer tell that it wrote the old ones, so it does not run them.
+- **Makers' terms were read** and are summarised in `docs/provider-terms.md`, with the conditions that decide whether you may use an agent this way shown when you connect it.
 - **AgentOnTrack starts most agents people use, not only Claude Code and Codex.** One transport, the Agent Client Protocol, for Gemini CLI, Antigravity CLI, Copilot CLI, Cursor CLI, OpenCode, Cline CLI, Kiro CLI, Devin CLI, Qwen Code, Kimi Code CLI, Mistral Vibe, Goose, Hermes, Junie CLI and Auggie CLI. What was really run is in `benchmarks/results/acp-certification.json`; a listed agent is not a tested one.
 - **Two kinds of gate, always named.** With a hook, the hook decides before each action, and the agent does not start unless that hook refuses a test request. Without one, only the agent's own request for permission comes first. A person connects such an agent after reading that, and an action it takes unasked that the policy would not allow ends the run. That is detection, not prevention, and the record says so.
 - **One shared project.** Every started agent gets the goal, decisions, evidence and handoff tools over MCP, and any agent can hand its work to any other, to review it (read-only for agents started this way) or to go on with it. Approvals are never passed on. No agent starts another by itself.
@@ -11,7 +14,7 @@
 - OpenCode installed through npm on Windows can be started: its launcher points at a real program, which AgentOnTrack now reads.
 - Found by running the real programs and fixed: Copilot CLI's summary of a command counted as a second command and asked twice; the names Copilot, Goose, Qwen Code and Hermes give AgentOnTrack's own tools were not recognised; OpenCode's first start in a project can take two minutes; an agent that switched to a mode that does not ask could still end as finished; Gemini CLI skips its hooks when another program starts it, so its hook is not counted as its gate there.
 
-## Unreleased: website redesign and invitation-only early access
+## Website redesign and invitation-only early access
 
 Website and accounts only; the desktop program is unchanged from rc.7.
 

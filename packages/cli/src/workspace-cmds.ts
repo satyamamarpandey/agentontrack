@@ -31,7 +31,7 @@ function table(ctx: Ctx, rows: Record<string, unknown>[], columns: string[]): vo
 }
 
 const version = (bin: string, args: string[]) => {
-  const r = spawnSync(bin, args, { encoding: 'utf8', shell: process.platform === 'win32', timeout: 15_000 });
+  const r = spawnSync(bin, args, { encoding: 'utf8', shell: process.platform === 'win32', timeout: 15_000, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } });
   return r.status === 0 ? r.stdout.trim().split('\n')[0]! : null;
 };
 

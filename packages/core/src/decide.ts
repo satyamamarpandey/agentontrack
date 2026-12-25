@@ -1,7 +1,7 @@
 import { matchesAny, resolveInRoot } from './paths.js';
 import type { Approval, ProjectState, Task } from './state.js';
 import { canonical, sha256 } from './store.js';
-import type { Assurance, Coverage, Decision, Effect, EffectKind, Features } from './types.js';
+import { ADDED_AGENT_PATHS, type Assurance, type Coverage, type Decision, type Effect, type EffectKind, type Features } from './types.js';
 
 export interface ActionRequest {
   runtime: string;
@@ -56,7 +56,7 @@ export function findValidApproval(state: ProjectState, fingerprint: string, port
 
 export function checkPathScope(state: ProjectState, path: string, insideRoot: boolean, goalBinding: boolean): string | null {
   if (!insideRoot) return `path outside the project root: ${path}`;
-  if (matchesAny(path, state.policy.protectedPaths)) return `protected path: ${path}`;
+  if (matchesAny(path, state.policy.protectedPaths) || matchesAny(path, ADDED_AGENT_PATHS)) return `protected path: ${path}`;
   if (goalBinding && state.goal) {
     if (matchesAny(path, state.goal.scope.exclude)) return `excluded by goal v${state.goal.version}: ${path}`;
     if (!matchesAny(path, state.goal.scope.include)) return `outside the scope of goal v${state.goal.version}: ${path}`;

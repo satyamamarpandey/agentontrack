@@ -85,7 +85,20 @@ const OWN_TOOL_TITLED = new RegExp(`^(?:${OWN_TOOLS.replace(/\./g, '[._-]')}) \\
 const OWN_SHORT = new RegExp(`^(?:${OWN_TOOLS.replace(/\./g, '[._-]')})$`, 'i');
 /** The same question for a bare tool name, as a hook reports it. */
 export const isOwnToolName = (name: string): boolean => OWN_TOOL.test(name);
-export const isOwnTool = (c: AcpToolCall): boolean => OWN_TOOL.test(c.name || c.title) || (!c.name && (OWN_TOOL_TITLED.test(c.title) || (OWN_SHORT.test(c.title) && OWN_TOOL.test(c.announced ?? '') && !commandOf(c.rawInput))));
+export const isOwnTool = (c: AcpToolCall): boolean => (c.name ? OWN_TOOL.test(c.name)
+  // A title is text the model can write. Without a tool name it is believed only for a call that carries nothing that acts.
+  : !acts(c) && (OWN_TOOL.test(c.title) || OWN_TOOL_TITLED.test(c.title) || (OWN_SHORT.test(c.title) && OWN_TOOL.test(c.announced ?? ''))));
+const acts = (c: AcpToolCall): boolean => !!commandOf(c.rawInput) || pathsOf(c).length > 0 || ['execute', 'edit', 'delete', 'move'].includes(c.kind);
+const pathsOf = (c: AcpToolCall): string[] => [...new Set([...c.paths, ...PATH_KEYS.map((k) => str(c.rawInput[k])).filter(Boolean)])];
+/** Whether a call now carries a command or a file that was not part of what was asked about. */
+function changedSince(asked: AcpToolCall, now: AcpToolCall): boolean {
+  const before = commandOf(asked.rawInput); const after = commandOf(now.rawInput);
+  if (after && after !== before) return true;
+  // The same file is often named in full in one message and from the project folder in the next.
+  const plain = (p: string) => { const s = p.replace(/\\/g, '/').replace(/^\.\//, ''); return process.platform === 'win32' ? s.toLowerCase() : s; };
+  const known = pathsOf(asked).map(plain);
+  return known.length > 0 && pathsOf(now).map(plain).some((p) => !known.some((k) => k === p || k.endsWith(`/${p}`) || p.endsWith(`/${k}`)));
+}
 
 const COMMAND_KEYS = ['command', 'cmd', 'commands', 'script'];
 /** Every command a call carries. Two different ones cannot be read as one, so they are joined and judged together. */
@@ -116,8 +129,9 @@ export function acpEffects(c: AcpToolCall): AcpMapped {
   if (isOwnTool(c)) return { effects: [], opaque: false, readOnly: true, tool: 'agentontrack' };
   const command = commandOf(c.rawInput);
   // The target names this exact call, so an approval covers it and not another call with the same title.
-  const opaque = (): AcpMapped => ({ effects: [{ kind: 'exec.opaque', target: `${(c.title || c.name || c.kind).slice(0, 160)} #${createHash('sha256').update(JSON.stringify([c.name, c.title, c.kind, c.rawInput, c.paths])).digest('hex').slice(0, 12)}` }], opaque: true, readOnly: false, tool: 'other' });
-  const paths = [...new Set([...c.paths, ...PATH_KEYS.map((k) => str(c.rawInput[k])).filter(Boolean)])];
+  // It starts with a fixed word and holds no ">", so a title can never make it equal a command the person has allowed.
+  const opaque = (): AcpMapped => ({ effects: [{ kind: 'exec.opaque', target: `acp-unread #${createHash('sha256').update(JSON.stringify([c.name, c.title, c.kind, c.rawInput, c.paths])).digest('hex').slice(0, 12)} ${(c.title || c.name || c.kind).replace(/[<>]/g, ' ').slice(0, 160)}` }], opaque: true, readOnly: false, tool: 'other' });
+  const paths = pathsOf(c);
   // An editor tool can also carry a field called "command" ("create", "str_replace"): it is an edit when the agent says so and names a file.
   if (command && !(c.kind === 'edit' && paths.length)) {
     const k = classifyCommand(command);
@@ -156,7 +170,7 @@ export function askingMode(m: AcpModeInfo): { ok: true; switchTo: string | null 
 export type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled' | 'unknown';
 const STOPS: string[] = ['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled'];
 
-interface CallState { call: AcpToolCall; asked: boolean; judged: boolean; started: boolean; timer?: NodeJS.Timeout }
+interface CallState { call: AcpToolCall; asked: boolean; judged: boolean; started: boolean; done?: boolean; ranAfterDecline?: boolean; answered?: { call: AcpToolCall; answer: 'accept' | 'decline' }; timer?: NodeJS.Timeout }
 
 export class AcpClient {
   private child: ChildProcess | null = null;
@@ -170,6 +184,8 @@ export class AcpClient {
   private stopped = false;
   /** Set while an earlier conversation is replayed: those tool calls already happened and are not judged again. */
   private replaying = false;
+  /** The mode as the agent's settings list last gave it. */
+  private modeSetting = '';
   private errTail = '';
   private setModelReq: ((id: string) => { method: string; params: object }) | null = null;
   private o: AcpOptions;
@@ -223,31 +239,51 @@ export class AcpClient {
       case 'agent_message_chunk': { const c = rec(u.content); if (c.type === 'text') this.text += str(c.text); if (this.text.length > 4000) this.flush(); return; }
       case 'tool_call': case 'tool_call_update': this.flush(); this.noteCall(u); return;
       case 'available_commands_update': this.o.onEvent({ kind: 'commands', names: list(u.availableCommands).map((c) => str(c?.name)).filter(Boolean).slice(0, 300) }); return;
-      case 'current_mode_update': {
-        const id = str(u.currentModeId);
-        this.o.onEvent({ kind: 'mode', id });
-        // An agent that leaves its asking mode in the middle of a run has removed the only gate it had.
-        if (id && UNASKING.test(lastPart(id)) && (this.o.requireAskingMode ?? true)) this.kill(`The agent switched to "${id}", a mode that acts without asking, so the run was ended`);
-        return;
-      }
+      case 'current_mode_update': this.onMode(str(u.currentModeId)); return;
+      // Some agents keep their mode as one of their settings instead.
+      // Only a changed value counts. Mistral Vibe 3.2.9, just switched to asking, repeats the old value here (seen on the real program).
+      case 'config_option_update': { const now = str(list(u.configOptions).find((o) => o?.category === 'mode')?.currentValue); if (now && now !== this.modeSetting) { this.modeSetting = now; this.onMode(now); } return; }
       default: return;
     }
   }
 
+  private onMode(id: string): void {
+    if (!id) return;
+    this.o.onEvent({ kind: 'mode', id });
+    // An agent that leaves its asking mode in the middle of a run has removed the only gate it had.
+    if (UNASKING.test(lastPart(id)) && (this.o.requireAskingMode ?? true)) this.kill(`The agent switched to "${id}", a mode that acts without asking, so the run was ended`);
+  }
+
+  /** A request answers for the action it described: not for one that was declined and ran all the same, or that changed afterwards. */
+  private judge(s: CallState): void {
+    if (s.timer) clearTimeout(s.timer);
+    if (s.judged) return;
+    if (s.asked && !(s.answered && ((s.answered.answer === 'decline' && (s.call.status === 'completed' || s.ranAfterDecline)) || (s.answered.answer === 'accept' && changedSince(s.answered.call, s.call))))) return;
+    s.judged = true;
+    this.o.onUnasked(s.call);
+  }
+
+  /** The turn is over: whatever started and was never asked about is judged now, whether or not it reported an end. */
+  settle(): void { for (const s of this.calls.values()) if (s.started) this.judge(s); }
+
   private noteCall(u: Record<string, unknown>): void {
     const id = str(u.toolCallId);
     if (!id) return;
-    const prev = this.calls.get(id);
+    const known = this.calls.get(id);
+    // A new call announced under an id that already finished is a new action.
+    const prev = known?.done && u.sessionUpdate === 'tool_call' ? undefined : known;
     const s: CallState = prev ?? { call: readToolCall(u), asked: false, judged: false, started: false };
     s.call = readToolCall(u, prev?.call);
     this.calls.set(id, s);
     const st = s.call.status;
     if ((st === 'in_progress' || st === 'completed') && !s.started) { s.started = true; this.o.onEvent({ kind: 'tool', call: s.call, phase: 'started' }); }
-    const judge = () => { if (s.timer) clearTimeout(s.timer); if (!s.asked && !s.judged) { s.judged = true; this.o.onUnasked(s.call); } };
-    if (st === 'completed') judge();
-    // Some agents report a call as started a moment before they ask about it.
-    else if (st === 'in_progress' && !s.asked && !s.judged && !s.timer) { s.timer = setTimeout(judge, this.o.askGraceMs ?? 750); s.timer.unref(); }
-    if (st === 'completed' || st === 'failed') { if (s.timer) clearTimeout(s.timer); this.o.onEvent({ kind: 'tool', call: s.call, phase: st }); }
+    if (st === 'in_progress' && s.answered?.answer === 'decline') s.ranAfterDecline = true;
+    // A command that ran and failed still ran.
+    if (st === 'completed' || (st === 'failed' && s.started)) this.judge(s);
+    // Some agents report a call as started a moment before they ask about it. With a hook, the hook may still be deciding at that moment, so
+    // the call is judged when it reports an end or the turn does.
+    else if (st === 'in_progress' && !s.asked && !s.judged && !s.timer && (this.o.requireAskingMode ?? true)) { s.timer = setTimeout(() => this.judge(s), this.o.askGraceMs ?? 750); s.timer.unref(); }
+    if (st === 'completed' || st === 'failed') { s.done = true; if (s.timer) clearTimeout(s.timer); this.o.onEvent({ kind: 'tool', call: s.call, phase: st }); }
   }
 
   private async onAgentRequest(id: unknown, method: string, params: any): Promise<void> {
@@ -276,6 +312,8 @@ export class AcpClient {
         if (r === 'cancelled') cancelled = true; else answer = r === 'accept' ? 'accept' : 'decline';
       } catch { answer = 'decline'; } finally { if (timer) clearTimeout(timer); this.openPermissions.delete(release); }
     }
+    const state = this.calls.get(tid);
+    if (state) state.answered = { call, answer };
     this.o.onEvent({ kind: 'permission', call, answer });
     const outcome = cancelled ? { outcome: 'cancelled' } : answer === 'accept' ? { outcome: 'selected', optionId: once.optionId } : no ? { outcome: 'selected', optionId: no.optionId } : { outcome: 'cancelled' };
     this.send({ id, result: { outcome } });
@@ -295,8 +333,9 @@ export class AcpClient {
       this.currentModel = str(r.models.currentModelId) || null;
       this.setModelReq = (modelId) => ({ method: 'session/set_model', params: { sessionId: this.sessionId, modelId } });
     }
-    if (r?.modes) return { current: str(r.modes.currentModeId) || null, available: list(r.modes.availableModes).map((x: any) => str(x?.id)).filter(Boolean), set: (modeId) => ({ method: 'session/set_mode', params: { sessionId: this.sessionId, modeId } }) };
     const mode = opts.find((o) => o?.category === 'mode' && str(o.id));
+    this.modeSetting = str(mode?.currentValue);
+    if (r?.modes) return { current: str(r.modes.currentModeId) || null, available: list(r.modes.availableModes).map((x: any) => str(x?.id)).filter(Boolean), set: (modeId) => ({ method: 'session/set_mode', params: { sessionId: this.sessionId, modeId } }) };
     if (mode) return { current: str(mode.currentValue) || null, available: flat(mode).map((x) => str(x?.value)).filter(Boolean), set: (value) => ({ method: 'session/set_config_option', params: { sessionId: this.sessionId, configId: mode.id, value } }) };
     return { current: null, available: [], set: null };
   }

@@ -36,6 +36,9 @@ export const GoalContractSchema = z.object({
 });
 export type GoalContract = z.infer<typeof GoalContractSchema>;
 
+/** Settings of agents added after policies were first saved. A saved policy holds its own list, so these are applied beside it as well. */
+export const ADDED_AGENT_PATHS = ['.qwen/**', '.kimi/**', '.vibe/**', '.goose/**', '.goosehints', '.junie/**', '.augment/**', '.agents/**', 'opencode.json', 'opencode.jsonc'];
+
 export const PolicySchema = z.object({
   approvalRequired: z.array(z.enum(EFFECT_KINDS)).default([
     'fs.delete.recursive', 'vcs.discard', 'vcs.push', 'net.upload', 'install.script', 'deploy', 'publish',
@@ -43,7 +46,7 @@ export const PolicySchema = z.object({
   ]),
   denied: z.array(z.enum(EFFECT_KINDS)).default(['self.tamper']),
   protectedPaths: z.array(z.string()).default([
-    '.env', '.env.*', '**/.env', '**/.env.*', '**/*.pem', '**/id_rsa', '.claude/**', '.codex/**', '.hermes/**', '.cursor/**', '.github/hooks/**', '.github/copilot/**', '.gemini/**', '.devin/**', '.opencode/**', '.kiro/**', '.cline/**', '.clinerules/**', '.continue/**', '.roo/**', '.qwen/**', '.kimi/**', '.vibe/**', '.goose/**', '.goosehints', '.junie/**', '.augment/**', '.agents/**', 'opencode.json', 'opencode.jsonc', 'SAFETY.md', 'GOAL.md',
+    '.env', '.env.*', '**/.env', '**/.env.*', '**/*.pem', '**/id_rsa', '.claude/**', '.codex/**', '.hermes/**', '.cursor/**', '.github/hooks/**', '.github/copilot/**', '.gemini/**', '.devin/**', '.opencode/**', '.kiro/**', '.cline/**', '.clinerules/**', '.continue/**', '.roo/**', ...ADDED_AGENT_PATHS, 'SAFETY.md', 'GOAL.md',
   ]),
   /** approval is the only preventive control for opaque code where no OS sandbox exists. */
   opaqueExec: z.enum(['allow', 'approval']).default('allow'),

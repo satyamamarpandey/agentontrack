@@ -46,6 +46,8 @@ export class AcpRun {
   private usedHookSeqs = new Set<number>();
   /** Accepted here on an approval that the agent's hook is expected to spend when the action runs. */
   private unspent = new Map<string, () => void>();
+  /** Calls accepted here, whose hook record is spent when they are done so that it cannot answer for another action. */
+  private accepted = new Map<string, AcpMapped>();
   private unaskedStops = 0;
   private stopReason: string | null = null;
 
@@ -54,7 +56,7 @@ export class AcpRun {
     this.client = new AcpClient({
       command: d.command, cwd: d.cwd, env: d.env, model: d.model, mcpServers: d.mcpServers, requireAskingMode: d.gate === 'asks',
       ...(d.askGraceMs !== undefined ? { askGraceMs: d.askGraceMs } : {}), approvalTimeoutMs: (d.approvalWaitMs ?? 10 * 60_000) + 5000,
-      onPermission: (c) => this.adjudicate(c),
+      onPermission: async (c) => { const answer = await this.adjudicate(c); if (answer === 'accept' && d.gate === 'hooks') this.accepted.set(c.toolCallId, this.map(c)); return answer; },
       onUnasked: (c) => this.judgeUnasked(c),
       onEvent: (e) => {
         if (e.kind === 'session') { this.sessionId = e.sessionId; d.onSession(e.sessionId); }
@@ -85,14 +87,16 @@ export class AcpRun {
   }
 
   /** The hook's own record of this action, if the agent's hook reported one in this run. Each record answers for one action only. */
-  private hookRecord(m: AcpMapped, exact: boolean, spend = true): boolean {
+  private hookRecord(m: AcpMapped, exact: boolean, spend = true, refused = false): boolean {
+    // A file is named the same by both sides, so another file's record never stands in. Only a command can be worded differently.
+    const strict = exact || m.effects.some((e) => e.kind.startsWith('fs.'));
     const roots = this.d.p.worktrees().filter((w) => w.status === 'active').map((w) => w.path);
     const mine = key(normalizeEffects(this.d.p.root, { effects: m.effects, cwd: this.d.cwd, roots }));
     const kinds = JSON.stringify(m.effects.map((e) => e.kind).sort());
     for (const e of this.d.p.store.byType(['action.requested'])) {
-      if (e.seq <= this.hookSeqStart || this.usedHookSeqs.has(e.seq) || e.actor.runtime !== this.d.agent || String(e.payload.tool).startsWith('acp:') || e.payload.decision !== 'allow') continue;
+      if (e.seq <= this.hookSeqStart || this.usedHookSeqs.has(e.seq) || e.actor.runtime !== this.d.agent || String(e.payload.tool).startsWith('acp:') || (e.payload.decision !== 'allow') !== refused) continue;
       const theirs = (e.payload.effects ?? []) as Effect[];
-      if (key(theirs) === mine || (!exact && JSON.stringify(theirs.map((x) => x.kind).sort()) === kinds)) { if (spend) this.usedHookSeqs.add(e.seq); return true; }
+      if (key(theirs) === mine || (!strict && JSON.stringify(theirs.map((x) => x.kind).sort()) === kinds)) { if (spend) this.usedHookSeqs.add(e.seq); return true; }
     }
     return false;
   }
@@ -143,6 +147,8 @@ export class AcpRun {
     // The hook saw the real command. The title is only used to find the hook's record of it.
     if (gate === 'hooks' && m.titleCommand) { const t = classifyCommand(m.titleCommand); const asTitled = { ...m, effects: t.effects, opaque: t.opaque }; if (this.hookRecord(asTitled, false, false)) m = asTitled; }
     try {
+      // The hook refused it and the agent did not report it done: the gate worked, and there is nothing to stop.
+      if (gate === 'hooks' && c.status !== 'completed' && this.hookRecord(m, false, true, true)) return;
       if (gate === 'hooks' && this.hookRecord(m, false)) { if (this.d.readOnly) this.stopFor(c, m, 'this run may only read'); return; }
       const call = this.request(c, m, 'observed-only');
       const would = p.wouldDecide(call);
@@ -163,9 +169,13 @@ export class AcpRun {
   private onTool(c: AcpToolCall, phase: 'started' | 'completed' | 'failed'): void {
     const m = this.map(c);
     if (phase === 'started') { this.d.say(`[tool ${c.kind}] ${c.title || c.name}`.replace(/\s+/g, ' ').slice(0, 400)); return; }
+    const accepted = this.accepted.get(c.toolCallId);
+    this.accepted.delete(c.toolCallId);
     if (phase === 'failed') { this.unspent.delete(c.toolCallId); this.d.say(`[tool ${c.kind} did not succeed] ${c.title || c.name}`.slice(0, 400)); return; }
-    this.unspent.get(c.toolCallId)?.();
+    const spendApproval = this.unspent.get(c.toolCallId);
+    spendApproval?.();
     this.unspent.delete(c.toolCallId);
+    if (accepted && !spendApproval) this.hookRecord(accepted, false);
     // With hooks, the agent's after-action hook reports what changed. Without them this is the only look at it.
     if (m.readOnly || this.d.gate === 'hooks') return;
     try {
@@ -175,6 +185,8 @@ export class AcpRun {
   }
 
   stop(): void { void this.client.cancel(); }
+  /** For shutdown, which cannot wait: ends the agent and everything it started, now. */
+  killNow(): void { this.client.kill(); }
 
   async run(prompt: string): Promise<AcpRunResult> {
     const end = (outcome: AcpRunResult['outcome'], reason?: string): AcpRunResult => ({ outcome, sessionId: this.sessionId, exitCode: this.client.exitCode, ...(reason ? { reason } : {}), unaskedStops: this.unaskedStops, model: this.client.currentModel, agentVersion: this.client.agentInfo?.version || null });
@@ -184,11 +196,13 @@ export class AcpRun {
       clearTimeout(slow);
       this.d.onModels(this.client.models, this.client.currentModel);
       const s: StopReason = await this.client.prompt(prompt);
+      this.client.settle();
       if (this.stopReason) return end('failed', this.stopReason);
       if (s === 'end_turn') return end('finished');
       if (s === 'cancelled') return end('stopped');
       return end('failed', s === 'refusal' ? 'The agent refused the request' : s === 'max_tokens' ? 'The agent reached its token limit before it finished' : s === 'max_turn_requests' ? 'The agent reached its own step limit before it finished' : 'The agent ended without saying why');
     } catch (err) {
+      this.client.settle();
       const code = (err as AcpError).code;
       return end('failed', this.stopReason ?? (code === 'sign-in' ? 'SIGN_IN' : (err as Error).message));
     } finally { clearTimeout(slow); this.client.kill(); }

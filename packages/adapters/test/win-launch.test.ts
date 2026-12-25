@@ -31,6 +31,16 @@ describe('launchCommand: an agent installed by npm on Windows must really start,
     expect(npmShimTarget(join(d, 'tool.cmd'))?.script).toBe(join(d, 'node_modules', 'pkg', 'bin', 'cli.js'));
   });
 
+  it('reads an npm launcher for a real program (OpenCode ships one) and starts that program', () => {
+    if (process.platform !== 'win32') return;
+    const d = dir();
+    mkdirSync(join(d, 'node_modules', '.bin'), { recursive: true }); mkdirSync(join(d, 'node_modules', 'pkg', 'bin'), { recursive: true });
+    writeFileSync(join(d, 'node_modules', 'pkg', 'bin', 'tool.exe'), '');
+    writeFileSync(join(d, 'node_modules', '.bin', 'tool.cmd'), '@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n"%dp0%\\..\\pkg\\bin\\tool.exe"   %*\r\n');
+    const env = { ...process.env, PATH: join(d, 'node_modules', '.bin'), PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+    expect(launchCommand('tool', ['acp', 'a & b'], env)).toEqual({ command: join(d, 'node_modules', 'pkg', 'bin', 'tool.exe'), args: ['acp', 'a & b'] });
+  });
+
   it('starts a real program directly', () => {
     if (process.platform !== 'win32') return;
     const d = dir();

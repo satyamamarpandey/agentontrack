@@ -6,13 +6,15 @@ import type { AddressInfo } from 'node:net';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { basename, dirname, extname, relative, sep, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkCodexTools, codexToolsRefusal, type CodexToolsCheck, launchCommand, failoverOptions, runtimeFacts, coverageFor, PROVIDERS, providerInstalled, hooksInstalled, hookSelfTest, agentEnv, killTree, apiKeyVarsPresent, classifyClaudeMethod, classifyCodexStatus, mayStartUnder, adoptHookTrust, creditGuard, classifyModelBilling, type AuthMode, buildCodexExecArgs, mirrorHooksToWorktree, CodexAppServer, mapCodexTool, parseCodexLine, LineSplitter, codexUsageRecord, installHooks, probeLocalModel, uninstallHooks, discoverModels, describeAgents, type InitReport, type Seen } from '@agentontrack/adapters';
+import { ACP_AGENTS, agentName, dropKeyVars, isAcpAgent, isOwnAgent, isStartable, checkCodexTools, codexToolsRefusal, type CodexToolsCheck, launchCommand, failoverOptions, runtimeFacts, coverageFor, PROVIDERS, providerInstalled, hooksInstalled, hookSelfTest, agentEnv, killTree, apiKeyVarsPresent, classifyClaudeMethod, classifyCodexStatus, mayStartUnder, adoptHookTrust, creditGuard, classifyModelBilling, type AuthMode, buildCodexExecArgs, mirrorHooksToWorktree, CodexAppServer, mapCodexTool, parseCodexLine, LineSplitter, codexUsageRecord, installHooks, probeLocalModel, uninstallHooks, discoverModels, describeAgents, type InitReport, type Seen } from '@agentontrack/adapters';
 import { newPipeline, parsePipeline, authorizeStage, startStage, finishStage, PipelineError, PIPELINE_STAGES, CLAUDE_ROLE_SUGGESTIONS, unattendedChainAllowed, summary as pipelineSummary, type Pipeline } from '@agentontrack/core';
 import { cleanRelative } from '@agentontrack/core';
 import { isProviderSessionId, newSessionId, projectSessions, searchSessions, type SessionView } from '@agentontrack/core';
 import { planFacts as planFactsOf, planView as planViewOf } from './plan-view.js';
 import { makeExecutor, snapshotOf, stillTheSameFolder } from './remote-actions.js';
 import { terminate, type Killable } from './terminate.js';
+import { AcpRun } from './acp-run.js';
+import { addOwnAgent, askOnlyNotice, loadOwnAgents, removeOwnAgent, connectHooks, gateKind, gateNow, gateSelfTest, hermesStep, programOf, setAskConnected, stateServer } from './agent-gate.js';
 import { IdempotencyStore } from './idempotency.js';
 import { loadRemote, newRemoteFile, Refusal, revokeInFile, saveRemote, unlinkFile, type RemoteFile } from './remote-host.js';
 import { RemoteService } from './remote-service.js';
@@ -47,6 +49,9 @@ export interface CompanionOptions {
   claudeCommand?: string[];
   /** Same, for Codex. */
   codexCommand?: string[];
+  /** Same, for agents reached over the Agent Client Protocol, by agent id. */
+  acpCommands?: Record<string, string[]>;
+  acpAskGraceMs?: number;
   /** Test-only: replaces the check of which MCP tools Codex has. Production asks Codex itself. */
   codexTools?: () => Promise<CodexToolsCheck>;
   /** `app-server` (default): approvals are answered by AgentOnTrack at the moment Codex asks. `exec`: the older non-interactive mode, gated by hooks only. */
@@ -106,9 +111,9 @@ export const newRunLines = (): string[] => new RunLines();
 /** What the person sees when an agent cannot start or fails: a plain sentence, with no folder paths or token-like strings from the program's own output. */
 /** A provider saying a usage, rate or quota limit was reached. Matched on the agent's own error text. */
 export const isUsageLimitText = (raw: string): boolean => /usage limit|rate[ -]?limit|limit (?:has been )?reached|reached (?:your|the|its) (?:\w+ )?limit|try again (?:at|in|after)|\b429\b|quota|too many requests/i.test(raw);
-export const usageLimitMessage = (agent: string): string => `${agent === 'codex' ? 'Codex' : 'Claude Code'} says its usage limit was reached. Your session and context are kept: resume it later, or start the same task with another connected agent.`;
+export const usageLimitMessage = (agent: string): string => `${agentName(agent)} says its usage limit was reached. Your session and context are kept: resume it later, or start the same task with another connected agent.`;
 export function agentFailureText(agent: string, raw: string): string {
-  const name = agent === 'codex' ? 'Codex' : 'Claude Code';
+  const name = agentName(agent);
   if (isUsageLimitText(raw)) return usageLimitMessage(agent);
   if (/ENOENT|not found|not recognized|cannot find/i.test(raw) && /ENOENT|spawn|command|program/i.test(raw)) return `${name} was not found on this computer. Install it, sign in with its own login command in a terminal, then try again.`;
   if (/log ?in|logged out|not signed|sign in|unauthori[sz]ed|authenticat|expired|invalid api key|\b401\b/i.test(raw)) return `${name} is not signed in, or its sign-in expired. Sign in with its own login command in a terminal, then try again.`;
@@ -159,7 +164,8 @@ const changedBetween = (before: Map<string, string>, after: Map<string, string>)
 const claudeToolArgs = (policy: 'standard' | 'read-only'): string[] => policy === 'read-only'
   ? ['--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--allowedTools', 'Read,Grep,Glob', '--disallowedTools', 'Bash,PowerShell,Write,Edit,NotebookEdit,Task,WebFetch,WebSearch', '--permission-mode', 'default']
   : ['--allowedTools', 'Bash,Write,Edit,Read,Grep,Glob', '--permission-mode', 'acceptEdits'];
-const RunInput = z.object({ runtime: z.enum(['claude-code', 'codex', 'hermes']), prompt: z.string().min(1).max(20_000).regex(/^[^-]/, 'A prompt cannot start with a hyphen').refine((s) => !s.includes('\0'), 'A prompt cannot contain a NUL character'), model: z.string().regex(/^\w[\w.:-]{0,79}$/).default('haiku'), maxBudgetUsd: z.number().positive().max(5).default(0.5), /** Provider-independent time limit; the companion stops the run's process tree when it is reached. */ maxMinutes: z.number().int().min(1).max(240).default(30), resumeRunId: z.string().regex(/^run_[a-z0-9]{1,40}$/).optional(), attachments: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(5).default([]), /** Run inside this worktree instead of the project folder. */ worktreeId: z.string().regex(/^wt_[a-z0-9]{1,40}$/).optional(), /** Continue this AgentOnTrack session (it resumes the provider session behind it). */ sessionId: z.string().regex(/^ses_[a-f0-9]{8,32}$/).optional(), /** A title for a NEW session. */ title: z.string().trim().max(120).optional(), /** What the agent may do. A policy can only NARROW the default: it never widens it. */ policy: z.enum(['standard', 'read-only']).default('standard'), /** The person accepts that a credit-bearing model (for example Fable) may charge usage credits for THIS run. Never inferred, never remembered. */ acceptUsageCredits: z.boolean().default(false) });
+const AgentId = z.string().refine(isStartable, 'AgentOnTrack has no way to start that agent');
+const RunInput = z.object({ runtime: AgentId, prompt: z.string().min(1).max(20_000).regex(/^[^-]/, 'A prompt cannot start with a hyphen').refine((s) => !s.includes('\0'), 'A prompt cannot contain a NUL character'), model: z.string().regex(/^\w[\w.:/-]{0,99}$/).default('haiku'), maxBudgetUsd: z.number().positive().max(5).default(0.5), /** Provider-independent time limit; the companion stops the run's process tree when it is reached. */ maxMinutes: z.number().int().min(1).max(240).default(30), resumeRunId: z.string().regex(/^run_[a-z0-9]{1,40}$/).optional(), attachments: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(5).default([]), /** Run inside this worktree instead of the project folder. */ worktreeId: z.string().regex(/^wt_[a-z0-9]{1,40}$/).optional(), /** Continue this AgentOnTrack session (it resumes the provider session behind it). */ sessionId: z.string().regex(/^ses_[a-f0-9]{8,32}$/).optional(), /** A title for a NEW session. */ title: z.string().trim().max(120).optional(), /** What the agent may do. A policy can only NARROW the default: it never widens it. */ policy: z.enum(['standard', 'read-only']).default('standard'), /** The person accepts that a credit-bearing model (for example Fable) may charge usage credits for THIS run. Never inferred, never remembered. */ acceptUsageCredits: z.boolean().default(false) });
 const HumanFields = { confirm: z.string(), passphrase: z.string().optional() };
 
 /** Only github.com over https, as owner/repo with an optional .git. Anything else, such as a local path or another scheme, is refused. */
@@ -263,7 +269,7 @@ function cachedVersion(key: string, probe: () => string | null, refresh?: () => 
   return v;
 }
 /** A program's first `--version` line (or null when it is not installed), through the cache. */
-const programVersion = (cmd: string, args: string[] = ['--version']) => cachedVersion(cmd, () => detectVersionArgs(cmd, args), () => probeAsync(cmd, args, 8000, firstLine));
+const programVersion = (cmd: string, args: string[] = ['--version']) => cachedVersion(cmd, () => detectVersionArgs(cmd, args), () => probeAsync(cmd, args, 25_000, firstLine));
 /** Claude Code's own `auth status` JSON, through the cache: one process at most per minute, never a credential file. */
 const claudeAuthAsync = () => probeAsync('claude', ['auth', 'status'], 10_000, (out) => out.slice(0, 2000) || null);
 const codexLoginAsync = () => probeAsync('codex', ['login', 'status'], 10_000, (out, err) => `${out}${err}`.trim().slice(0, 200) || null);
@@ -282,12 +288,13 @@ function warmProbes(): Promise<void> {
     if (!seenCache.has(key)) seenCache.set(key, { at: Date.now(), v });
     return v;
   };
-  const program = (cmd: string, args: string[] = ['--version']) => ask(cmd, () => probeAsync(cmd, args, 8000, firstLine));
+  const program = (cmd: string, args: string[] = ['--version']) => ask(cmd, () => probeAsync(cmd, args, 25_000, firstLine));
   warming ??= Promise.all([
     program('claude').then((v) => (v ? ask('claude-auth-json', claudeAuthAsync) : null)),
     program('codex').then((v) => (v ? ask('codex-login', codexLoginAsync) : null)),
     program('hermes'),
     ...Object.values(PROVIDERS).map((a) => program(a.bin, a.versionArgs)),
+    ...Object.values(ACP_AGENTS).map((a) => { const bin = programOf(a.id); return bin && a.versionArgs.length ? program(bin, a.versionArgs) : null; }),
   ]).then(() => undefined).finally(() => { warming = null; });
   return warming;
 }
@@ -313,8 +320,23 @@ function codexToolsState(skip: boolean): { ok: boolean; overrides: string[]; rea
 }
 
 /** Every agent this computer knows about, and whether the product can really start it. With no project given, nothing is claimed startable. */
-function runtimeList(root: string | undefined, claudeOverride = false, codexOverride = false): { id: string; name: string; installed: boolean; authenticated: boolean | null; canStart: boolean; authMode: AuthMode; apiKeyVarsInEnvironment: string[]; how: string | null; reason: string | null }[] {
-  const terminal = (name: string) => `Starting ${name} from AgentOnTrack is not built yet. Start it in its own terminal: its hooks still report to this project.`;
+let acpCommands: Record<string, string[]> = {};
+/** One row per agent reached over the Agent Client Protocol: whether it is here, what gates it in this project, and why it cannot start if it cannot. */
+function acpRow(id: string, root: string | undefined, keyVars: string[]) {
+  const a = ACP_AGENTS[id]!;
+  const bin = acpCommands[id] ? null : programOf(id);
+  // Found on the PATH is found. Asking for its version can take many seconds on a busy computer, and a slow answer must not read as "not installed".
+  const installed = !!acpCommands[id] || !!bin;
+  const gate = root ? gateNow(id, root) : null;
+  return {
+    id, name: a.name, installed, authenticated: null, authMode: 'unknown' as AuthMode, apiKeyVarsInEnvironment: keyVars, canStart: installed && gate !== null,
+    how: `${[a.bins[0], ...a.args].join(' ')}, started by AgentOnTrack in this project over the Agent Client Protocol`,
+    reason: !installed ? `${a.name} is not installed on this computer.` : !root ? 'Open a project to see whether it can start there.' : gate === null ? `Connect ${a.name} to this project first.` : null,
+    gate, gateKind: gateKind(id), signIn: a.signIn, ...(isOwnAgent(id) ? { own: true, command: [...a.bins, ...a.args].join(' ') } : {}), ...(gateKind(id) === 'asks' ? { notice: askOnlyNotice(id) } : {}),
+  };
+}
+
+function runtimeList(root: string | undefined, claudeOverride = false, codexOverride = false): { gate?: 'hooks' | 'asks' | null; gateKind?: 'hooks' | 'asks'; signIn?: string; notice?: string; own?: boolean; command?: string; id: string; name: string; installed: boolean; authenticated: boolean | null; canStart: boolean; authMode: AuthMode; apiKeyVarsInEnvironment: string[]; how: string | null; reason: string | null }[] {
   // A configured command (tests, or a person pointing at a wrapper) is what will actually be run, so it counts as installed.
   const version = programVersion;
   const claudeInstalled = claudeOverride || !!version('claude');
@@ -330,8 +352,7 @@ function runtimeList(root: string | undefined, claudeOverride = false, codexOver
   return [
     { id: 'claude-code', name: 'Claude Code', installed: claudeInstalled, authenticated: claudeAuthed, authMode: claudeMode, apiKeyVarsInEnvironment: keyVars, canStart: claudeInstalled && claudeHooked, how: 'claude -p, started by AgentOnTrack in this project, with its hooks reporting here', reason: !claudeInstalled ? 'Claude Code is not installed on this computer.' : !root ? 'Open a project to see whether it can start there.' : !claudeHooked ? 'Connect Claude Code to this project first, so its hooks are in place.' : null },
     { id: 'codex', name: 'Codex', installed: codexInstalled, authenticated: codexOverride || !codexInstalled ? null : codexText !== null, authMode: codexMode, apiKeyVarsInEnvironment: keyVars, canStart: codexInstalled && codexHooked && codexTools.ok, how: 'codex exec --json, started by AgentOnTrack in this project. It starts only after its hook program refuses a test request, because Codex runs actions if the hook is missing', reason: !codexInstalled ? 'Codex is not installed on this computer.' : !root ? 'Open a project to see whether it can start there.' : !codexHooked ? 'Connect Codex to this project first, so its hooks are in place.' : codexTools.reason },
-    { id: 'hermes', name: 'Hermes', installed: !!version('hermes'), authenticated: null, authMode: 'unknown' as AuthMode, apiKeyVarsInEnvironment: keyVars, canStart: false, how: null, reason: terminal('Hermes') },
-    ...Object.values(PROVIDERS).map((a) => ({ id: a.id, name: a.name, installed: !!version(a.bin, a.versionArgs), authenticated: null, authMode: 'unknown' as AuthMode, apiKeyVarsInEnvironment: keyVars, canStart: false, how: null, reason: terminal(a.name) })),
+    ...Object.keys(ACP_AGENTS).map((id) => acpRow(id, root, keyVars)),
   ];
 }
 
@@ -356,6 +377,8 @@ function claudeAuthRaw(): string | null {
 export async function startCompanion(opts: CompanionOptions = {}): Promise<Companion> {
   // A new companion asks again: what Codex can reach may have changed, and one companion's answer must never stand in for another's.
   codexToolsCache = null;
+  loadOwnAgents();
+  acpCommands = opts.acpCommands ?? {};
   codexToolsProbe = opts.codexTools ?? (() => checkCodexTools(['codex']));
   codexToolsInjected = !!opts.codexTools;
   // Optional settings. Values stay in this object: they are never put in process.env, logged or returned by an API. See packages/core/src/envfile.ts.
@@ -412,11 +435,14 @@ export async function startCompanion(opts: CompanionOptions = {}): Promise<Compa
     if (why) throw new PhaseBlocked(409, why);
     const pick = view.plan.defaults[phase.role];
     const runtime = phase.agent ?? pick?.agent ?? 'claude-code';
-    if (runtime !== 'claude-code') throw new PhaseBlocked(409, `Starting ${runtime} from AgentOnTrack is not built yet, so this phase cannot run here. Assign it to an agent that can start, or run it yourself in that agent's terminal.`);
+    if (runtime !== 'claude-code') {
+      const rt = runtimeList(entry.root, !!opts.claudeCommand, !!opts.codexCommand).find((r) => r.id === runtime);
+      if (!rt?.canStart || !isStartable(runtime)) throw new PhaseBlocked(409, `This phase is assigned to ${rt?.name ?? runtime}, which cannot start here. ${rt?.reason ?? 'AgentOnTrack has no way to start it.'} Assign it to an agent that can start, or run it yourself in that agent's terminal.`);
+    }
     const remainingUsd = view.plan.limits.maxUsd - view.spent!.usd;
     // The phase's own task becomes the active one first, so anything the agent asks for is bound to it.
     try { p.activatePhase(phase.id); } catch (err) { throw new PhaseBlocked(409, (err as Error).message); }
-    return startRun(entry, p, RunInput.parse({ runtime: 'claude-code', prompt: phasePrompt(view.plan, phase, extra), model: phase.model ?? pick?.model ?? 'haiku', maxBudgetUsd: Math.max(0.01, Math.min(phase.budget.maxUsd ?? 1, remainingUsd, 5)) }), { planId: view.plan.id, phaseId: phase.id, ...(source ? { source } : {}) });
+    return startRun(entry, p, RunInput.parse({ runtime, prompt: phasePrompt(view.plan, phase, extra), model: phase.model ?? pick?.model ?? 'haiku', maxBudgetUsd: Math.max(0.01, Math.min(phase.budget.maxUsd ?? 1, remainingUsd, 5)) }), { planId: view.plan.id, phaseId: phase.id, ...(source ? { source } : {}) });
   };
 
   /*
@@ -510,6 +536,8 @@ export async function startCompanion(opts: CompanionOptions = {}): Promise<Compa
   /** What this companion has seen runtimes report in this session. Nothing here is guessed or built in. */
   const inits: InitReport[] = [];
   const seenModels: Seen[] = [];
+  /** Models an agent listed when it was last started here. */
+  const acpListed = new Map<string, string[]>();
   /** Codex model/list is read-only. Probe only after the local Codex login is recognized, cache for five minutes,
    * and never infer subscription entitlement from a bundled/cached catalog. No thread or inference is started. */
   let codexCatalogCache: { root: string; at: number; models: string[] } | null = null;
@@ -717,28 +745,30 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
    * Manual second step of a review: a person chose a finished run and asks a different agent to review it. Exactly one reviewer run, started now, from a validated
    * handoff that carries no approvals. Because a person starts each run, it needs no unattended grant and works with a subscription sign-in.
    */
-  const reviewRun = (entry: Registered, p: Project, o: { runId: string; reviewer: 'claude-code' | 'codex'; model: string; taskId?: string; maxUsd: number }) => {
+  const reviewRun = (entry: Registered, p: Project, o: { runId: string; reviewer: string; model: string; taskId?: string; maxUsd: number; /** 'review' reads and reports. 'continue' takes the work over. */ mode?: 'review' | 'continue' }) => {
+    const takeOver = o.mode === 'continue';
     const live = runs.get(o.runId);
     if (live && live.project !== entry.id) throw new HttpError(404, 'No such run in this project.');
-    if (live?.status === 'running') throw new HttpError(409, 'That run is still going. Wait for it to finish, then start the review.');
+    if (live?.status === 'running') throw new HttpError(409, 'That run is still going. Wait for it to finish first.');
     const started = p.store.byType(['run.started']).find((e) => e.payload?.id === o.runId);
     if (!started) throw new HttpError(404, 'No such run in this project.');
     const finished = p.store.byType(['run.finished']).find((e) => e.payload?.id === o.runId);
     if (!finished && !live) throw new HttpError(409, 'That run did not record an end, so there is nothing finished to review.');
     const from = String(started.payload.runtime ?? '');
-    if (!['claude-code', 'codex'].includes(from)) throw new HttpError(409, 'Only a Claude Code or Codex run can be reviewed this way.');
-    if (from === o.reviewer) throw new HttpError(409, 'Pick a different agent from the one that did the work. A review by the author is a weaker check.');
+    if (!isStartable(from)) throw new HttpError(409, 'Only a run of an agent AgentOnTrack started can be handed on this way.');
+    if (from === o.reviewer) throw new HttpError(409, takeOver ? 'Pick a different agent, or resume this session to continue with the same one.' : 'Pick a different agent from the one that did the work. A review by the author is a weaker check.');
     if (!runtimeList(entry.root, !!opts.claudeCommand, !!opts.codexCommand).find((r) => r.id === o.reviewer)?.canStart) throw new HttpError(409, `${o.reviewer} cannot be started in this project. Connect it first.`);
     if (o.reviewer === 'codex') { const st = hookSelfTest('codex', entry.root); if (!st.ok) throw new HttpError(409, `Codex was not started: ${st.detail}. ${st.fix ?? ''}`.trim()); }
     let brief: string; let handoffId: string;
     try {
-      const h = buildHandoff(p, { from, to: o.reviewer, ...(o.taskId ? { taskId: o.taskId } : {}), reason: { kind: 'review' }, limits: ['Nothing the builder was approved to do carries over to the reviewer.'] });
+      const h = buildHandoff(p, { from, to: o.reviewer, ...(o.taskId ? { taskId: o.taskId } : {}), reason: { kind: !takeOver ? 'review' : finished?.payload?.limitReached || live?.limitReached ? 'limit' : 'planned' }, limits: [`Nothing ${takeOver ? 'the earlier agent' : 'the builder'} was approved to do carries over to the ${takeOver ? 'next one' : 'reviewer'}.`] });
       saveHandoff(p, h);
       const acc = acceptHandoff2(p, h, o.reviewer);
       if (!acc.accepted || !acc.brief) throw new HttpError(409, `The handoff was refused: ${acc.problems.map((x) => x.code).join(', ')}`);
       brief = acc.brief; handoffId = h.id;
     } catch (err) { if (err instanceof HttpError) throw err; throw new HttpError(409, `No handoff could be made from that run: ${(err as Error).message.slice(0, 200)}`); }
-    const r = startRun(entry, p, RunInput.parse({ runtime: o.reviewer, prompt: `Review the work described below. Report problems with file and line. Do not edit files and do not weaken any check.\n\n${brief}`.slice(0, 19_900), model: o.model, maxBudgetUsd: o.maxUsd }), { source: `review:${o.runId}` });
+    const r = startRun(entry, p, RunInput.parse({ runtime: o.reviewer, prompt: `${takeOver ? 'Another agent worked on the task below and has stopped. Continue it from this record: check what is already there, finish what is outstanding, and do not weaken any check.' : 'Review the work described below. Report problems with file and line. Do not edit files and do not weaken any check.'}\n\n${brief}`.slice(0, 19_900), model: o.model, maxBudgetUsd: o.maxUsd, ...(isAcpAgent(o.reviewer) && !takeOver ? { policy: 'read-only' as const } : {}) }), { source: `${takeOver ? 'handoff' : 'review'}:${o.runId}` });
+    if (takeOver) return { started: true, runId: r.id, handoffId, note: `${agentName(o.reviewer)} is continuing the work of run ${o.runId} from a handoff that carries no approvals.` };
     return { started: true, runId: r.id, handoffId, note: `${o.reviewer} is reviewing run ${o.runId} from a handoff that carries no approvals. This is one run; nothing follows it.` };
   };
 
@@ -1170,11 +1200,55 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     return run;
   };
 
+  /**
+   * Any agent that speaks the Agent Client Protocol. The agent's own sign-in is used; nothing is read or copied. What gates it (its hook, or only its own
+   * requests) is decided by how the person connected it to this project, and is written into the record of the run.
+   */
+  const startAcpRun = (entry: Registered, p: Project, input: z.infer<typeof RunInput>, meta?: { planId?: string; phaseId?: string; source?: string }, resumeSessionId?: string): Run => {
+    const id = input.runtime; const a = ACP_AGENTS[id]!;
+    const bin = programOf(id);
+    if (!opts.acpCommands?.[id] && !bin) throw new HttpError(409, `${a.name} is not installed on this computer.`);
+    const where = runCwd(entry, p, input);
+    const gate = gateNow(id, entry.root, where.worktree);
+    if (!gate) throw new HttpError(409, where.worktree ? `${a.name}'s hook does not reach a worktree, so it cannot be started there.` : `Connect ${a.name} to this project first.`);
+    const st = gateSelfTest(id, entry.root, gate);
+    if (!st.ok) throw new HttpError(409, `${a.name} was not started: ${st.detail}`);
+    try { checkSlashCommand(input.prompt, reportedCommands(id)); } catch (err) { if (err instanceof CommandRefused) throw new HttpError(409, err.message); throw err; }
+    const att = attachmentsFor(p, input.attachments);
+    const run: Run = { id: `run_${randomBytes(5).toString('hex')}`, project: entry.id, child: { kill: () => {} }, started: Date.now(), events: newRunLines(), status: 'running' };
+    const env = agentEnv(process.env, paidApi);
+    const acp = new AcpRun({
+      agent: id, gate, p, cwd: where.cwd, command: opts.acpCommands?.[id] ?? [bin!, ...a.args], model: input.model, readOnly: input.policy === 'read-only',
+      env: { ...(paidApi ? env : dropKeyVars(env)), ...(id === 'gemini' ? envCfg.keysFor('gemini') : {}), ...a.env, AGENTONTRACK_ROOT: entry.root },
+      mcpServers: stateServer(id, entry.root, ownHookCommand()), ...(resumeSessionId ? { resume: resumeSessionId } : {}),
+      say: (line) => { run.events.push(line); }, isRunning: () => run.status === 'running', onSession: (sid) => linkSession(p, run, sid),
+      onCommands: (commands) => { inits.push({ agent: id, model: null, commands, at: Date.now() }); if (inits.length > 20) inits.shift(); },
+      onModels: (models) => { acpListed.set(id, models.map((x) => x.id)); },
+      ...(opts.codexApprovalWaitMs !== undefined ? { approvalWaitMs: opts.codexApprovalWaitMs } : {}), ...(opts.codexApprovalPollMs !== undefined ? { approvalPollMs: opts.codexApprovalPollMs } : {}), ...(opts.acpAskGraceMs !== undefined ? { askGraceMs: opts.acpAskGraceMs } : {}),
+    });
+    runs.set(run.id, run);
+    p.store.append({ type: 'run.started', actor: { kind: 'human' }, payload: { id: run.id, runtime: id, transport: 'acp', gate, ...(input.worktreeId ? { worktreeId: input.worktreeId } : {}), model: input.model, ...(resumeSessionId ? { resumedSession: resumeSessionId } : {}), ...(input.resumeRunId ? { resumedFrom: input.resumeRunId } : {}), ...(meta?.planId ? { planId: meta.planId, phaseId: meta.phaseId } : {}), ...(meta?.source ? { source: meta.source } : {}), maxMinutes: input.maxMinutes, promptSha256: hash(input.prompt), ...(input.policy !== 'standard' ? { policy: input.policy } : {}), costLimit: 'not enforceable: this agent reports no spend here, so only the time limit bounds this run' } });
+    run.child = { kill: () => { if (run.status === 'running') run.status = 'stopped'; acp.stop(); } };
+    void (async () => {
+      const r = await acp.run(input.prompt + attachmentNote(att));
+      try {
+        if (r.reason) {
+          if (isUsageLimitText(r.reason)) run.limitReached = true;
+          run.events.push(`error: ${r.reason === 'SIGN_IN' ? a.signIn ? `${a.name} is not signed in. Run "${a.signIn}" in a terminal and sign in with your own account, then try again.` : `${a.name} says it is not signed in. Sign in to it its own way, then try again.` : r.unaskedStops ? r.reason : agentFailureText(id, r.reason)}`.slice(0, 600));
+        }
+        run.status = run.status === 'stopped' || r.outcome === 'stopped' || run.limitReached ? 'stopped' : r.outcome;
+        keepTranscript(p, run);
+        p.store.append({ type: 'run.finished', actor: { kind: 'system', runtime: id }, payload: { id: run.id, status: run.status, ...(run.limitReached ? { limitReached: true } : {}), exitCode: r.exitCode, wallClockMs: Date.now() - run.started, sessionId: r.sessionId, gate, unaskedStops: r.unaskedStops, ...(r.model ? { modelSelected: r.model } : {}), ...(r.agentVersion ? { agentVersion: r.agentVersion } : {}) } });
+      } catch { /* project closed during shutdown */ }
+    })();
+    return run;
+  };
+
   /** The one way a run starts. It works out which session the run continues (if any), starts it, and records the session. */
   const startRun = (entry: Registered, p: Project, input0: z.infer<typeof RunInput>, meta?: { planId?: string; phaseId?: string; source?: string }): Run => {
     // RunInput's own default model is Claude's. Passed to Codex, a ChatGPT sign-in rejects it ("The 'haiku' model is not supported"), so a Codex run that
     // names no model of its own uses 'default': Codex's own default for this account. Nothing is substituted for a model the person chose.
-    const input = input0.runtime === 'codex' && input0.model === 'haiku' ? { ...input0, model: 'default' } : input0;
+    const input = input0.runtime !== 'claude-code' && input0.model === 'haiku' ? { ...input0, model: 'default' } : input0;
     let existing: string | null = null;
     let effective = input;
     // A session started read-only stays read-only however it is continued (by session id or by run id): a policy only ever narrows.
@@ -1201,6 +1275,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     if (runningCount() >= MAX_CONCURRENT_RUNS) throw new HttpError(409, `The computer is busy: ${MAX_CONCURRENT_RUNS} agents are already running. Wait for one to finish or stop one, then try again.`);
     if (input.runtime === 'codex' && (opts.codexMode ?? 'app-server') === 'app-server') return startCodexAppServerRun(entry, p, input, meta, resumeTarget(p, 'codex', input.resumeRunId) ?? undefined);
     if (input.runtime === 'codex') return startCodexRun(entry, p, input, meta, resumeTarget(p, 'codex', input.resumeRunId) ?? undefined);
+    if (isAcpAgent(input.runtime)) return startAcpRun(entry, p, input, meta, resumeTarget(p, input.runtime, input.resumeRunId) ?? undefined);
     const resumeSession = resumeTarget(p, input.runtime, input.resumeRunId);
     const att = attachmentsFor(p, input.attachments);
     if (input.runtime !== 'claude-code') throw new HttpError(409, `Starting ${input.runtime} from the dashboard is not built yet. Run it yourself: its hooks still report here.`);
@@ -1422,7 +1497,40 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       const { entry, p } = projectFor(projectId);
       const used: Seen[] = p.store.byType(['usage.recorded']).map((e: any) => ({ agent: String(e.payload.runtime ?? 'claude-code'), model: String(e.payload.model ?? ''), worked: true }));
       await warmProbes();
-      return json(res, 200, { agents: describeAgents(runtimeList(entry.root, !!opts.claudeCommand, !!opts.codexCommand), inits), models: await discoverModels({ seen: [...used, ...seenModels], inits, codexCatalog: await codexCatalog(entry.root) }), note: 'Models found in a Codex app-server catalog may be cached. Listing a model does not prove your subscription permits it; only a real successful run establishes that.' });
+      return json(res, 200, { agents: describeAgents(runtimeList(entry.root, !!opts.claudeCommand, !!opts.codexCommand), inits), models: await discoverModels({ seen: [...used, ...seenModels], inits, codexCatalog: await codexCatalog(entry.root), listed: [...acpListed].flatMap(([agent, ids]) => ids.map((model) => ({ agent, model }))) }), note: 'Models found in a Codex app-server catalog may be cached. Listing a model does not prove your subscription permits it; only a real successful run establishes that.' });
+    }
+    if (path === '/api/agents/own' && method === 'POST') {
+      const { p } = projectFor(projectId);
+      const b = z.object({ name: z.string().trim().min(1).max(40), command: z.string().trim().min(1).max(500).refine((s) => !/[\0\r\n]/.test(s), 'One line only'), challengeId: z.string().optional(), confirm: z.string().optional(), passphrase: z.string().optional() }).parse(await readBody(req));
+      // Naming a program for AgentOnTrack to start is a person's decision, and the proof names the program.
+      requireHumanProof(req, key, b, p, `add the agent ${b.name}, which starts: ${b.command}`);
+      try { return json(res, 200, addOwnAgent(b.name, b.command)); } catch (err) { throw new HttpError(409, (err as Error).message); } finally { p.lock(); }
+    }
+    const ownAction = /^\/api\/agents\/(own-[a-z0-9-]{1,24})\/remove$/.exec(path);
+    if (ownAction && method === 'POST') {
+      const { entry, p } = projectFor(projectId);
+      const b = z.object({ challengeId: z.string().optional(), confirm: z.string().optional(), passphrase: z.string().optional() }).parse(await readBody(req));
+      requireHumanProof(req, key, b, p, `remove the agent ${agentName(ownAction[1]!)}`);
+      try { setAskConnected(ownAction[1]!, entry.root, false); removeOwnAgent(ownAction[1]!); } finally { p.lock(); }
+      return json(res, 200, { removed: true });
+    }
+    const acpAction = /^\/api\/agents\/([a-z0-9-]{2,30})\/(connect|disconnect)$/.exec(path);
+    if (acpAction && method === 'POST' && isAcpAgent(acpAction[1])) {
+      const { entry, p } = projectFor(projectId);
+      const id = acpAction[1]!; const kind = gateKind(id);
+      const body = z.object({ challengeId: z.string().optional(), confirm: z.string().optional(), passphrase: z.string().optional() }).parse(await readBody(req));
+      if (acpAction[2] === 'connect') {
+        if (id === 'hermes') { const manual = hermesStep(ownHookCommand()); return json(res, 200, { connected: !manual, gate: 'hooks', ...(manual ? { manual } : {}) }); }
+        if (kind === 'hooks') return json(res, 200, { connected: true, gate: 'hooks', files: connectHooks(id, entry.root, ownHookCommand()) });
+        // A weaker gate is a person's decision, made after reading what it does not do.
+        requireHumanProof(req, key, body, p, `connect ${id} to this project without a hook`);
+        try { setAskConnected(id, entry.root, true); } finally { p.lock(); }
+        return json(res, 200, { connected: true, gate: 'asks', notice: askOnlyNotice(id) });
+      }
+      if (id === 'hermes') throw new HttpError(409, 'The Hermes hook is in your own Hermes config and covers every project. Remove the AgentOnTrack lines there to disconnect it.');
+      requireHumanProof(req, key, body, p, `disconnect ${id} from this project`);
+      try { if (Object.hasOwn(PROVIDERS, id)) PROVIDERS[id]!.uninstall(entry.root); setAskConnected(id, entry.root, false); } finally { p.lock(); }
+      return json(res, 200, { connected: false });
     }
     const agentAction = /^\/api\/agents\/(claude-code|codex)\/(connect|disconnect)$/.exec(path);
     if (agentAction && method === 'POST') {
@@ -1630,7 +1738,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     }
 
     if (path === '/api/workflows/review' && method === 'POST') {
-      const b = z.object({ runId: z.string().regex(/^run_[a-z0-9]{1,40}$/), reviewer: z.enum(['claude-code', 'codex']), model: RunInput.shape.model, taskId: z.string().optional(), maxUsd: z.number().positive().max(5).default(0.5) }).parse(await readBody(req));
+      const b = z.object({ runId: z.string().regex(/^run_[a-z0-9]{1,40}$/), reviewer: AgentId, mode: z.enum(['review', 'continue']).default('review'), model: RunInput.shape.model, taskId: z.string().optional(), maxUsd: z.number().positive().max(5).default(0.5) }).parse(await readBody(req));
       const o = startOnce(req, key, '/api/workflows/review', [entry.id, b], () => ({ status: 200, body: reviewRun(entry, p, b) }));
       return json(res, o.status, o.body, o.replay ? { 'idempotent-replay': 'true' } : {});
     }
@@ -1661,7 +1769,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       return json(res, 200, pipeView(pl));
     }
     if (path === '/api/pipeline/authorize' && method === 'POST') {
-      const b = z.object({ stage: z.enum(PIPELINE_STAGES), agent: z.enum(['claude-code', 'codex']), model: z.string().regex(/^\w[\w.:-]{0,79}$/), acceptUsageCredits: z.boolean().default(false) }).parse(await readBody(req));
+      const b = z.object({ stage: z.enum(PIPELINE_STAGES), agent: AgentId, model: z.string().regex(/^\w[\w.:/-]{0,99}$/), acceptUsageCredits: z.boolean().default(false) }).parse(await readBody(req));
       const pl = reconcilePipe(loadPipe()); if (!pl) throw new HttpError(409, 'Start a pipeline with a goal first.');
       try { const next = authorizeStage(pl, b.stage, { agent: b.agent, model: b.model }, 'dashboard session', Date.now(), { billing: classifyModelBilling(b.agent, b.model), acceptUsageCredits: b.acceptUsageCredits }); savePipe(next); return json(res, 200, pipeView(next)); }
       catch (err) { if (err instanceof PipelineError) throw new HttpError(409, err.message); throw err; }

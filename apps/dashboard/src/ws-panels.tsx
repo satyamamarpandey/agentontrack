@@ -13,7 +13,7 @@ const ago = (ts: string | number) => new Date(ts).toLocaleTimeString();
 
 /* ---------- Agent tab: the prompt composer and what the agent is doing ---------- */
 
-/** Only Claude Code can be started from here. Others run in their own terminal, and their hooks report to this same record. */
+/** Starts any agent that is connected to this project. The others are listed with the reason they cannot start. */
 export function AgentTab({ tick }: { tick: number }) {
   const runs = useLoad<any[]>(() => get('/api/runs'), [tick]);
   const [prompt, setPrompt] = useState('');
@@ -67,7 +67,7 @@ export function AgentTab({ tick }: { tick: number }) {
             {sent[r.id] ? <p className="small"><span className="muted">You: </span>{sent[r.id]}</p> : <p className="small muted">The prompt is not stored, only its hash.</p>}
             <pre tabIndex={0}>{r.events.join('\n') || 'Waiting for output…'}</pre>
           </article>
-        )) : <Empty>No runs since the companion started. Write a prompt below to start one on Claude Code.</Empty>}
+        )) : <Empty>No runs since the companion started. Write a prompt below to start one.</Empty>}
       </div>
       <form className={`composer${dragging ? ' dragging' : ''}`} onSubmit={(e) => { e.preventDefault(); void submit(); }}
         onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }} onDragLeave={() => setDragging(false)}

@@ -17,6 +17,10 @@ It starts the user's own, unmodified `claude` and `codex` programs on the user's
 | Runs started from a phone | Off; refused unless a separate setting is on | Not addressed in the pages read. Anthropic offers its own Remote Control feature |
 | Hosted or commercial use | Not offered | Anthropic requires its Commercial Terms to run Claude Code in a hosted product; OpenAI says app-server authentication has never been permitted for commercial or hosted services |
 
+## Other agents (added 2026-12-25)
+
+Agents other than Claude Code and Codex are started over the Agent Client Protocol, an interface their makers publish so that other programs can drive them. For Gemini CLI, Antigravity, Copilot CLI, OpenCode, Kiro, Devin, Qwen Code, Kimi, Mistral Vibe, Junie, Auggie and Hermes the command is in the maker's own documentation or source; for Cursor, Cline and Goose it was found only in the protocol's public registry. **Their terms of service were not read.** The same limits apply as for the two above: one run, started by a person, with the person's own sign-in, and nothing read or copied from it. Whether a given plan allows it is between the person and the maker.
+
 ## Open questions (to be put to the providers; answers will be recorded here)
 
 1. Anthropic: does the sentence that developers building products "should use API key authentication" apply to a local program that launches the user's own Claude Code binary for a run the user starts?

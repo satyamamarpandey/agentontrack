@@ -333,7 +333,7 @@ describe('projects, runs and data', () => {
     const s = await pair();
     const h = await api(s, '/api/runs', { runtime: 'hermes', prompt: 'x' });
     expect(h.status).toBe(409);
-    expect((await h.json()).error).toMatch(/not built yet/);
+    expect((await h.json()).error).toMatch(/Hermes/);
     // Codex can be started, but not in a project where its hooks are missing: it would run actions unchecked.
     const cx = await api(s, '/api/runs', { runtime: 'codex', prompt: 'x' });
     expect(cx.status).toBe(409);

@@ -16,7 +16,7 @@ const statePath = () => join(appDir(), 'install.json');
 const PATH_MARKER = '# agentontrack path';
 /** Everything AgentOnTrack writes in its home folder, for --purge on every system. purge-list.test.ts fails when the code writes a file that is not named here. */
 export const DATA_FOLDERS = ['projects', 'witness'];
-export const DATA_FILES = ['registry.json', 'settings.json', 'feedback.jsonl', 'hook-trust.json', 'remote.json', 'remote-idem.json'];
+export const DATA_FILES = ['registry.json', 'settings.json', 'feedback.jsonl', 'hook-trust.json', 'agent-connections.json', 'own-agents.json', 'remote.json', 'remote-idem.json'];
 
 /** A version becomes a folder name, so it must not be able to name anything else. */
 function checkVersion(v: string): string {

@@ -1,0 +1,66 @@
+name: acp-checks
+# Real agent programs started by the real companion over the Agent Client Protocol, with a scripted model, in disposable runners and with no credentials.
+on:
+  workflow_dispatch:
+    inputs:
+      agents:
+        description: JSON list, so a repair reruns only what it affects
+        default: '["opencode","gemini","qwen","copilot","goose","vibe","hermes"]'
+      systems:
+        description: JSON list of runners
+        default: '["ubuntu-latest","macos-latest"]'
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: ${{ fromJSON(inputs.agents) }}
+        os: ${{ fromJSON(inputs.systems) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc -b packages/cli
+      - name: Install the real agent
+        env:
+          AGENT: ${{ matrix.agent }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$AGENT" in
+            opencode) npm install -g opencode-ai ;;
+            gemini) npm install -g @google/gemini-cli ;;
+            qwen) npm install -g @qwen-code/qwen-code ;;
+            copilot) npm install -g @github/copilot ;;
+            goose)
+              case "$RUNNER_OS-$RUNNER_ARCH" in Linux-X64) p=x86_64-unknown-linux-gnu ;; macOS-ARM64) p=aarch64-apple-darwin ;; *) p=x86_64-apple-darwin ;; esac
+              mkdir -p "$HOME/goose-dl"
+              gh release download v1.64.0 -R block/goose -p "goose-$p.tar.*" -D "$HOME/goose-dl"
+              f=$(ls "$HOME"/goose-dl/goose-"$p".tar.* | head -1); tar -xf "$f" -C "$HOME/goose-dl"
+              dirname "$(find "$HOME/goose-dl" -type f -name goose | head -1)" >> "$GITHUB_PATH" ;;
+            vibe) pipx install mistral-vibe; echo "$HOME/.local/bin" >> "$GITHUB_PATH" ;;
+            hermes)
+              curl -fsSL https://astral.sh/uv/install.sh | sh
+              export PATH="$HOME/.local/bin:$PATH"
+              git clone -q --depth 1 https://github.com/NousResearch/hermes-agent "$HOME/hermes-src"
+              uv venv --quiet --python 3.14 "$HOME/hermes-venv"
+              uv pip install --quiet --python "$HOME/hermes-venv/bin/python" -e "$HOME/hermes-src[acp,mcp]"
+              echo "$HOME/hermes-venv/bin" >> "$GITHUB_PATH" ;;
+          esac
+      - run: node benchmarks/live/acp-checks.mjs ${{ matrix.agent }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acp-${{ matrix.agent }}-${{ matrix.os }}
+          path: runtime-results/
+          retention-days: 30

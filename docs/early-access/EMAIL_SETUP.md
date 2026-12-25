@@ -18,6 +18,8 @@ Tried field by field on the live project:
 - **Link address (`callbackUri`): refused** (`EMAIL_TEMPLATE_UPDATE_NOT_ALLOWED`; writing the value it already has answers 200, which proves nothing). The emails still open Firebase's stock page. The site's own page, `/auth/action/`, is live and works with real codes from this project, and is waiting for the console step below.
 - **Subject: refused** (`EMAIL_TEMPLATE_UPDATE_NOT_ALLOWED`) on all three. **Message:** refused for the password reset; for the other two the API answers 200 and changes nothing.
 
+Update 2026-12-25: the console refuses the action URL (step 2) as well, with "An error occurred", the same block as the API. The owner sent Firebase Support a request to lift it on 2026-12-25; no answer yet. Until then the emails open Firebase's stock page, which works. Step 1 does not depend on it.
+
 Two console steps are left, for the owner:
 
 1. **Name:** Project settings, General, Public-facing name: `AgentOnTrack`. The stock subjects and messages print it.

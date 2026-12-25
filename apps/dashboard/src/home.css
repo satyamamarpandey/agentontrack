@@ -37,6 +37,9 @@
 .aot-home-recents li button:hover,.aot-home-recents li button:focus-visible { border-color:var(--border); background:var(--raised); }
 .aot-home-recents li button span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .aot-home-recents li button small { color:var(--muted); font-size:11px; }
+.aot-home-connect { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:12px 0 0; }
+.aot-home-connect > span { flex-basis:100%; }
+.aot-home-connect .link { margin-left:4px; }
 .aot-home-noagent { margin:0; padding:9px 12px; border-radius:var(--r-2); background:var(--raised-2); color:var(--muted); font-size:12px; line-height:1.55; }
 .aot-home-starters { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin:16px 0 0; }
 .aot-home-starters button { border:1px solid var(--border); background:transparent; color:var(--muted); border-radius:var(--r-2); font:500 12px var(--font-ui); padding:8px 13px; min-height:36px; cursor:pointer; text-align:left; }

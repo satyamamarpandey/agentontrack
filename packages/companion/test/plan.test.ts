@@ -188,7 +188,7 @@ describe('running phases, and what counts as done', () => {
     expect((await api(s, '/api/plan/approve', { sha256: v.sha, expectVersion: v.version, ...(await proof(s)) })).status).toBe(200);
     const r = await api(s, '/api/plan/phases/start', { phaseId: plan.phases[0].id });
     expect(r.status).toBe(409);
-    expect((await r.json()).error).toMatch(/not built yet/);
+    expect((await r.json()).error).toMatch(/assigned to Codex, which cannot start here/);
   });
 
   it('a phase with no check to run cannot be verified', async () => {

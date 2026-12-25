@@ -88,8 +88,10 @@ function SessionDetail({ s, reload, listRef }: { s: SessionRow; reload: () => vo
   const d = useLoad<Detail>(() => get(`/api/agent-sessions/${s.id}`), [s.id, s.updatedAt, s.status]);
   const agents = useLoad<any[]>(() => get('/api/runtimes'), []);
   const agentNow = (agents.data ?? []).find((r) => r.id === s.runtime);
-  // A different connected agent that can be started: the reviewer for the manual two-step review.
-  const reviewer = (agents.data ?? []).find((r) => r.id !== s.runtime && r.canStart);
+  // Any other connected agent can take a handoff from this one: to review the work, or to go on with it.
+  const others = (agents.data ?? []).filter((r) => r.id !== s.runtime && r.canStart);
+  const [otherId, setOtherId] = useState('');
+  const reviewer = others.find((r) => r.id === otherId) ?? others[0];
   const [reviewModel, setReviewModel] = useState('');
   const disc = useDiscovery();
   const [prompt, setPrompt, clearPrompt] = useDraft(s.id);
@@ -112,15 +114,15 @@ function SessionDetail({ s, reload, listRef }: { s: SessionRow; reload: () => vo
       clearPrompt(); setNote(`Continuing: run ${r.runId} started.`); reload(); d.reload();
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   };
-  const review = async () => {
+  const review = async (how: 'review' | 'continue') => {
     if (!s.lastRunId || !reviewer || busy) return;
     setBusy(true); setMsg(''); setNote('');
     try {
-      const r = await postStart<{ runId: string; note: string }>('/api/workflows/review', { runId: s.lastRunId, reviewer: reviewer.id, ...(reviewModel ? { model: reviewModel } : {}) });
+      const r = await postStart<{ runId: string; note: string }>('/api/workflows/review', { runId: s.lastRunId, reviewer: reviewer.id, mode: how, ...(reviewModel ? { model: reviewModel } : {}) });
       setNote(`${r.note} Look for it in the session list.`); reload();
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   };
-  const reviewWhy = s.status === 'running' ? 'Wait for this run to finish.' : !s.lastRunId ? 'There is no run to review.' : !reviewer ? 'Review needs a second agent that can be started here. Connect one in the Agents tab.' : null;
+  const reviewWhy = s.status === 'running' ? 'Wait for this run to finish.' : !s.lastRunId ? 'There is no run to review.' : !reviewer ? 'This needs a second agent that can be started here. Connect one in the Agents tab.' : null;
   const lastRun = d.data?.runs.at(-1);
   const out = lastRun?.events.join('\n') ?? '';
   const sendKey = (e: KeyboardEvent) => {
@@ -153,10 +155,12 @@ function SessionDetail({ s, reload, listRef }: { s: SessionRow; reload: () => vo
         <button className="btn small" onClick={() => { setName(s.title); setRenaming(true); }} disabled={renaming} data-testid="sess-rename">Rename</button>
         <button className="btn small" aria-pressed={s.pinned} onClick={() => void update({ pinned: !s.pinned })} data-testid="sess-pin">{s.pinned ? 'Unpin' : 'Pin'}</button>
         <button className="btn small" onClick={() => void update({ archived: !s.archived })} data-testid="sess-archive">{s.archived ? 'Unarchive' : 'Archive'}</button>
-        <button className="btn small" onClick={() => void review()} disabled={!!reviewWhy || busy} aria-describedby="sess-review-why" data-testid="sess-review">Review this run</button>
+        <button className="btn small" onClick={() => void review('review')} disabled={!!reviewWhy || busy} aria-describedby="sess-review-why" data-testid="sess-review">Review this run</button>
+        <button className="btn small" onClick={() => void review('continue')} disabled={!!reviewWhy || busy} aria-describedby="sess-review-why" data-testid="sess-continue-with">Continue with another agent</button>
       </div>
-      <p id="sess-review-why" className="muted small" data-testid="sess-review-why">{reviewWhy ?? `Review this run: ${reviewer?.name ?? 'another agent'} reads a handoff from the last run and reports problems. It is one run that you start now; nothing follows it. Automatic build-then-review needs your own API key in paid API mode and a grant.`}</p>
-      {reviewer ? <ModelField agent={reviewer.id} value={reviewModel} onChange={setReviewModel} name="sess-review-model" models={disc.data?.models} width={140} placeholder="reviewer default" /> : null}
+      <p id="sess-review-why" className="muted small" data-testid="sess-review-why">{reviewWhy ?? `${reviewer?.name ?? 'Another agent'} gets a handoff from the last run: the goal, decisions, evidence and what is left. Review reports problems and changes nothing. Continue goes on with the work. Approvals are not passed on. Each is one run that you start now; nothing follows it. Automatic build-then-review needs your own API key in paid API mode and a grant.`}</p>
+      {others.length > 1 ? <label className="small">Hand it to<select value={reviewer?.id ?? ''} onChange={(e) => { setOtherId(e.target.value); setReviewModel(''); }} name="sess-other-agent" data-testid="sess-other-agent">{others.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label> : null}
+      {reviewer ? <ModelField agent={reviewer.id} value={reviewModel} onChange={setReviewModel} name="sess-review-model" models={disc.data?.models} width={140} placeholder={`${reviewer.name} default`} /> : null}
       <p className="muted small" data-testid="sess-fork-why">Fork: {FORK_UNSUPPORTED}</p>
       {msg ? <div className="alert bad" role="alert">{msg}</div> : null}
       {limitLine ? <div className="alert warn" role="status" data-testid="sess-limit">{limitLine}</div> : null}

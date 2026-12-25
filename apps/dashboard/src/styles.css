@@ -569,4 +569,4 @@ textarea.editor:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--a
 
 .agent-ready { flex-direction: column; gap: 10px; }
 .agent-ready-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-.agent-ready-row > b { min-width: 110px; }
+.agent-ready-row > b { min-width: 132px; }

@@ -7,6 +7,12 @@ export default function Changelog() {
   return (
     <Article title="Changelog" intro="Changes that matter to users.">
       <p className="alert" role="note" data-testid="changelog-state">The stable download on this site is {RELEASE_VERSION}. Newer versions below are pre-releases and are not what the plain installer installs.</p>
+      <h2>In the source, not yet in a download</h2>
+      <ul>
+        <li>AgentOnTrack can start many more agents, not only Claude Code and Codex: among them Gemini CLI, Copilot CLI, OpenCode, Hermes, Goose, Qwen Code and Mistral Vibe. The <a href="../integrations/#one-place">Integrations page</a> says what was tested for each, and what was not.</li>
+        <li>Hand work from any connected agent to any other, to review it or to go on with it. The goal, decisions and evidence go along; approvals do not.</li>
+        <li>Add an agent of your own that speaks the Agent Client Protocol.</li>
+      </ul>
       {PREVIEW_PUBLISHED ? <>
         <h2>{PREVIEW_VERSION} (preview, published as a pre-release)</h2>
         <ul>

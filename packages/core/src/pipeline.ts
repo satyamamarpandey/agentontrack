@@ -16,8 +16,8 @@ export const CLAUDE_ROLE_SUGGESTIONS: Record<PipelineStage, string[]> = {
   verify: ['haiku'],
 };
 
-const Model = z.string().regex(/^\w[\w.:-]{0,79}$/);
-export const PipelineStageChoiceSchema = z.object({ agent: z.enum(['claude-code', 'codex']), model: Model, effort: z.string().max(20).optional() });
+const Model = z.string().regex(/^\w[\w.:/-]{0,99}$/);
+export const PipelineStageChoiceSchema = z.object({ agent: z.string().regex(/^[a-z0-9][a-z0-9-]{1,29}$/), model: Model, effort: z.string().max(20).optional() });
 export type PipelineStageChoice = z.infer<typeof PipelineStageChoiceSchema>;
 
 export type PipelineStageStatus = 'not-started' | 'authorized' | 'running' | 'done' | 'failed';

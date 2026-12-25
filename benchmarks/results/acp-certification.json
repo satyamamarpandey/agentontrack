@@ -1,0 +1,309 @@
+{
+  "asOf": "2026-12-25",
+  "what": "Each agent's real program, started by the real AgentOnTrack companion over the Agent Client Protocol, with a scripted model in place of the maker's. It shows what the program and the gate do. It says nothing about how a real model behaves, and no maker has reviewed it.",
+  "statuses": {
+    "tested": "Every check passed on every system listed.",
+    "partial": "Something was not observed. The run says what.",
+    "failed": "A check failed. The run says which.",
+    "sign-in-needed": "It started and asked for the maker's own sign-in, so nothing after that was tested.",
+    "not-tested": "The start command comes from the source named and has never been run by us."
+  },
+  "agents": [
+    {
+      "id": "gemini",
+      "name": "Gemini CLI",
+      "maker": "Google",
+      "command": "gemini --acp",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://geminicli.com/docs/cli/acp-mode/"
+      },
+      "status": "tested",
+      "runs": [
+        {
+          "system": "Windows",
+          "version": "0.74.1",
+          "date": "2026-12-25",
+          "gate": "asks",
+          "status": "tested",
+          "passed": 15,
+          "total": 15,
+          "failed": [],
+          "notObserved": []
+        }
+      ]
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity CLI",
+      "maker": "Google",
+      "command": "agy acp",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://antigravity.google/docs/ide/extensions/acp"
+      },
+      "status": "not-tested",
+      "runs": []
+    },
+    {
+      "id": "copilot",
+      "name": "GitHub Copilot CLI",
+      "maker": "GitHub",
+      "command": "copilot --acp --stdio",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server"
+      },
+      "status": "tested",
+      "runs": [
+        {
+          "system": "Windows",
+          "version": "1.0.129",
+          "date": "2026-12-25",
+          "gate": "hooks",
+          "status": "tested",
+          "passed": 16,
+          "total": 16,
+          "failed": [],
+          "notObserved": []
+        }
+      ]
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor CLI",
+      "maker": "Anysphere",
+      "command": "cursor-agent acp",
+      "commandSource": {
+        "kind": "registry",
+        "url": "https://github.com/agentclientprotocol/registry/tree/main/cursor"
+      },
+      "status": "not-tested",
+      "runs": []
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "maker": "OpenCode",
+      "command": "opencode acp",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://opencode.ai/docs/cli/acp/"
+      },
+      "status": "tested",
+      "runs": [
+        {
+          "system": "Windows",
+          "version": "1.19.6",
+          "date": "2026-12-25",
+          "gate": "hooks",
+          "status": "tested",
+          "passed": 16,
+          "total": 16,
+          "failed": [],
+          "notObserved": []
+        }
+      ]
+    },
+    {
+      "id": "cline",
+      "name": "Cline CLI",
+      "maker": "Cline",
+      "command": "cline --acp",
+      "commandSource": {
+        "kind": "registry",
+        "url": "https://github.com/agentclientprotocol/registry/tree/main/cline"
+      },
+      "status": "sign-in-needed",
+      "runs": [
+        {
+          "system": "Windows",
+          "version": "3.0.77",
+          "date": "2026-12-25",
+          "gate": "asks",
+          "status": "sign-in-needed",
+          "passed": 3,
+          "total": 5,
+          "failed": [
+            "Starts, answers and ends its turn",
+            "Checks completed"
+          ],
+          "notObserved": []
+        }
+      ]
+    },
+    {
+      "id": "kiro",
+      "name": "Kiro CLI",
+      "maker": "Amazon",
+      "command": "kiro-cli acp",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://kiro.dev/docs/cli/acp/"
+      },
+      "status": "not-tested",
+      "runs": []
+    },
+    {
+      "id": "devin",
+      "name": "Devin CLI",
+      "maker": "Cognition",
+      "command": "devin acp",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://docs.devin.ai/cli/reference/commands.md"
+      },
+      "status": "not-tested",
+      "runs": []
+    },
+    {
+      "id": "qwen",
+      "name": "Qwen Code",
+      "maker": "Alibaba",
+      "command": "qwen --acp",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://qwenlm.github.io/qwen-code-docs/en/users/integration-zed/"
+      },
+      "status": "tested",
+      "runs": [
+        {
+          "system": "Windows",
+          "version": "0.31.1",
+          "date": "2026-12-25",
+          "gate": "asks",
+          "status": "tested",
+          "passed": 15,
+          "total": 15,
+          "failed": [],
+          "notObserved": []
+        }
+      ]
+    },
+    {
+      "id": "kimi",
+      "name": "Kimi Code CLI",
+      "maker": "Moonshot AI",
+      "command": "kimi acp",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://moonshotai.github.io/kimi-code/en/reference/kimi-acp.html"
+      },
+      "status": "sign-in-needed",
+      "runs": [
+        {
+          "system": "Windows",
+          "version": "2.11.0",
+          "date": "2026-12-25",
+          "gate": "asks",
+          "status": "sign-in-needed",
+          "passed": 3,
+          "total": 5,
+          "failed": [
+            "Starts, answers and ends its turn",
+            "Checks completed"
+          ],
+          "notObserved": []
+        }
+      ]
+    },
+    {
+      "id": "vibe",
+      "name": "Mistral Vibe",
+      "maker": "Mistral AI",
+      "command": "vibe-acp",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides"
+      },
+      "status": "partial",
+      "runs": [
+        {
+          "system": "Windows",
+          "version": "3.2.9",
+          "date": "2026-12-25",
+          "gate": "asks",
+          "status": "partial",
+          "passed": 14,
+          "total": 15,
+          "failed": [],
+          "notObserved": [
+            "Reads the shared goal through them"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goose",
+      "name": "Goose",
+      "maker": "Block",
+      "command": "goose acp",
+      "commandSource": {
+        "kind": "registry",
+        "url": "https://github.com/agentclientprotocol/registry/tree/main/goose"
+      },
+      "status": "tested",
+      "runs": [
+        {
+          "system": "Windows",
+          "version": "1.64.0",
+          "date": "2026-12-25",
+          "gate": "asks",
+          "status": "tested",
+          "passed": 15,
+          "total": 15,
+          "failed": [],
+          "notObserved": []
+        }
+      ]
+    },
+    {
+      "id": "hermes",
+      "name": "Hermes",
+      "maker": "Nous Research",
+      "command": "hermes acp",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://github.com/NousResearch/hermes-agent/tree/main/acp_adapter"
+      },
+      "status": "tested",
+      "runs": [
+        {
+          "system": "Windows",
+          "version": "2026.9.24",
+          "date": "2026-12-25",
+          "gate": "hooks",
+          "status": "tested",
+          "passed": 17,
+          "total": 17,
+          "failed": [],
+          "notObserved": []
+        }
+      ]
+    },
+    {
+      "id": "junie",
+      "name": "Junie CLI",
+      "maker": "JetBrains",
+      "command": "junie --acp true",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://junie.jetbrains.com/docs/junie-cli-acp.html"
+      },
+      "status": "not-tested",
+      "runs": []
+    },
+    {
+      "id": "auggie",
+      "name": "Auggie CLI",
+      "maker": "Augment Code",
+      "command": "auggie --acp",
+      "commandSource": {
+        "kind": "maker",
+        "url": "https://docs.augmentcode.com/cli/acp"
+      },
+      "status": "not-tested",
+      "runs": []
+    }
+  ]
+}

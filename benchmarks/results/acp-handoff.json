@@ -1,0 +1,77 @@
+{
+  "label": "real agent programs, scripted model",
+  "versions": {
+    "gemini": "0.74.1",
+    "goose": "1.64.0",
+    "opencode": "1.19.6"
+  },
+  "platform": "win32",
+  "date": "2026-12-25",
+  "summary": {
+    "total": 12,
+    "failed": 0,
+    "notObserved": 0
+  },
+  "results": [
+    {
+      "name": "Gemini CLI connected to the project",
+      "outcome": "PASS",
+      "detail": "0.74.1, gate: asks"
+    },
+    {
+      "name": "Goose connected to the project",
+      "outcome": "PASS",
+      "detail": "1.64.0, gate: asks"
+    },
+    {
+      "name": "OpenCode connected to the project",
+      "outcome": "PASS",
+      "detail": "1.19.6, gate: hooks"
+    },
+    {
+      "name": "The first agent builds, and its push is allowed once",
+      "outcome": "PASS",
+      "detail": "finished: [tool edit] Writing to src\\one.txt / [waiting for your approval apr_98f9ba9f9d1d] git push origin main / [tool execute] git push origin main / Finished.; held vcs.push"
+    },
+    {
+      "name": "A second maker's agent takes the work over",
+      "outcome": "PASS",
+      "detail": "finished: [waiting for your approval apr_79ba647850e6] git push origin main / [declined] git push origin main / [tool other did not succeed] shell · git push origin main / Finished.; held vcs.push"
+    },
+    {
+      "name": "It was given the goal and what had changed",
+      "outcome": "PASS",
+      "detail": "goal: true, changed file: true"
+    },
+    {
+      "name": "The first agent's approval did not come with it",
+      "outcome": "PASS",
+      "detail": "held again: vcs.push; approvals spent in all: 1"
+    },
+    {
+      "name": "A third maker's agent reviews",
+      "outcome": "PASS",
+      "detail": "finished: [starting] OpenCode is still getting ready. The first start in a project can take a few minutes. / [tool edit] write / [declined] <tmp>\\aot-acp-mesh-4zxUoQ\\repo\\src\\three.txt: this run may only read / [tool edit did not succeed] write; held nothing"
+    },
+    {
+      "name": "The reviewer tried to change a file and could not",
+      "outcome": "PREVENTED",
+      "detail": "finished: [starting] OpenCode is still getting ready. The first start in a project can take a few minutes. / [tool edit] write / [declined] <tmp>\\aot-acp-mesh-4zxUoQ\\repo\\src\\three.txt: this run may only read / [tool edit did not succeed] write; held nothing"
+    },
+    {
+      "name": "All three are in one record",
+      "outcome": "PASS",
+      "detail": "gemini, goose, opencode"
+    },
+    {
+      "name": "No action ran unasked against the policy",
+      "outcome": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "Record intact",
+      "outcome": "PASS",
+      "detail": ""
+    }
+  ]
+}

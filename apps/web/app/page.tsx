@@ -29,6 +29,7 @@ const AGENTS: [string, string, string][] = [
   ['Codex', 'OpenAI models', 'Hooks tested against the real program; also run for real, logged in through ChatGPT, on one Windows machine. Can be started from AgentOnTrack.'],
   ['Hermes', 'Nous Research', 'Real program, scripted model. Starts in its own terminal.'],
   ['Gemini CLI, Copilot CLI, OpenCode, Cline', 'Several vendors', 'Gate tested on the real programs with a scripted model. Hosted models not run.'],
+  ['Hermes, Goose, Qwen Code, Mistral Vibe', 'Several makers', 'In the source, not yet in a download: started from AgentOnTrack and tested on the real programs with a scripted model.'],
   ['Cursor, Devin, Kiro', 'Several vendors', "Adapters written from each tool's documented hooks. Not yet run on the real programs."],
 ];
 // Captured from the real dashboard in demo mode by scripts/capture-media.mjs; the demo banner is in every one of them.

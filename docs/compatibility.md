@@ -18,10 +18,23 @@ Labels: **live model** means the real agent with a real model. **Scripted model*
 | OS containment of scripts | `install --sandbox`: **verified on macOS**. **Linux: could not start on the cloud runner, so not verified.** Native Windows: none | `agentontrack run codex`: verified on Linux. Windows and macOS not tested | None known |
 | MCP in the real host | Live model and scripted | Scripted | Scripted, with Hermes' optional `mcp` package installed. Without it the server silently does not load |
 | Compaction seen by hooks, gate holds after resume | Scripted | Not tested | Not tested |
-| Dashboard can start it | Yes | Yes, through the Codex app-server (approvals answered by a person) or `codex exec`; a metered sign-in is refused unless you allow it | No: run it yourself, and its hooks report |
+| Dashboard can start it | Yes | Yes, through the Codex app-server (approvals answered by a person) or `codex exec`; a metered sign-in is refused unless you allow it | Yes, in the current source, once its hook is in your Hermes config and Hermes accepted it. Tested with a scripted model |
 | Usage reported | Provider-reported | Recorded from Codex's own token counts; Codex reports no cost, so none is shown | Field names unverified |
 
 An approval given on one agent does not carry over to another unless you made it portable. This was tested between real Codex and real Hermes with a scripted model.
+
+## Agents started over the Agent Client Protocol (current source, not yet in a download)
+
+The record is `benchmarks/results/acp-certification.json`, made by `node benchmarks/live/acp-checks.mjs <agent>` and `node benchmarks/live/acp-record.mjs`. Each run uses the maker's real program and a scripted model: start, shared state over MCP, a push held, denied and then allowed once, a file change inside and outside the scope, a read-only run, and continuing a session.
+
+| Gate | Agents | What it means |
+|---|---|---|
+| Hook | Copilot CLI, OpenCode, Hermes | The agent's hook asks AgentOnTrack before each action. The run is refused if the hook does not refuse a test request |
+| Its own requests | Gemini CLI, Antigravity, Cursor, Cline, Kiro, Devin, Qwen Code, Goose, Mistral Vibe, Kimi, Junie, Auggie; any agent you add | The protocol lets an agent act without asking. Such an action is seen when it is reported, which can be after it ran. If the policy would not have allowed it, the run is ended |
+
+Having a hook is not enough to be in the first row: it must have been seen working when the agent is started this way. Gemini CLI 0.74.1 runs its hook in a terminal and skips it when another program starts it. Cursor, Kiro, Devin and Cline have hook adapters too, and whether their hooks run in this mode has not been tested.
+
+Cline and Kimi accept only their makers' own sign-ins when another program starts them, so for them only the start was tested. In a worktree, a project hook is not present, so OpenCode and Copilot CLI cannot be started there. Hermes can, because its hook is in the person's own config.
 
 ## Which ways of starting an agent are allowed (1.0.0-rc.7)
 

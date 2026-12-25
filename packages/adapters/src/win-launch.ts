@@ -37,6 +37,16 @@ export function npmShimTarget(shim: string): { node: string; script: string } | 
   return { node: existsSync(beside) ? beside : process.execPath, script };
 }
 
+/** The program an npm launcher starts when the package ships a real one (OpenCode does), or null. The launcher must do nothing else with it. */
+export function npmShimProgram(shim: string): string | null {
+  let text: string;
+  try { text = readFileSync(shim, 'utf8'); } catch { return null; }
+  const m = /^\s*"%dp0%\\([^"\r\n%]+\.exe)"\s+%\*\s*$/im.exec(text);
+  if (!m) return null;
+  const program = join(dirname(shim), m[1]!);
+  return existsSync(program) ? program : null;
+}
+
 /** The program and arguments to hand to `spawn` (no shell) so that this agent really starts. Throws a plain error for a launcher it cannot run safely. */
 export function launchCommand(bin: string, args: string[], env: NodeJS.ProcessEnv = process.env): { command: string; args: string[] } {
   if (process.platform !== 'win32') return { command: bin, args };
@@ -45,5 +55,7 @@ export function launchCommand(bin: string, args: string[], env: NodeJS.ProcessEn
   if (/\.(exe|com)$/i.test(found)) return { command: found, args };
   const shim = npmShimTarget(found);
   if (shim) return { command: shim.node, args: [shim.script, ...args] };
+  const program = npmShimProgram(found);
+  if (program) return { command: program, args };
   throw new Error(`${bin} is installed here as a launcher file (${found}) that AgentOnTrack cannot start safely with a prompt. Install it as an npm package or a program (.exe), then press Check again.`);
 }

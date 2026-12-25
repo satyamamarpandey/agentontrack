@@ -15,6 +15,7 @@ interface View { pipeline: { id: string; goal: string; stages: StageRec[] } | nu
 export function PipelinePanel({ tick }: { tick: number }) {
   const v = useLoad<View>(() => get('/api/pipeline'), [tick]);
   const disc = useDiscovery(tick);
+  const rt = useLoad<{ id: string; name: string; canStart: boolean }[]>(() => get('/api/runtimes'), [tick]);
   const [goal, setGoal] = useState('');
   const [msg, setMsg] = useState('');
   const [picks, setPicks] = useState<Partial<Record<Stage, { agent: string; model: string; credits: boolean; prompt: string }>>>({});
@@ -23,6 +24,7 @@ export function PipelinePanel({ tick }: { tick: number }) {
   useEffect(() => { if (!running) return; const t = setInterval(v.reload, 2000); return () => clearInterval(t); }, [running]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!v.data) return <Loading error={v.error} />;
   const pl = v.data.pipeline;
+  const choices = [{ id: 'claude-code', name: 'Claude Code' }, { id: 'codex', name: 'Codex' }, ...(rt.data ?? []).filter((r) => r.canStart && r.id !== 'claude-code' && r.id !== 'codex')];
   if (!pl) {
     return (
       <form className="stack" onSubmit={(e) => { e.preventDefault(); if (goal.trim()) void act(() => post('/api/pipeline', { goal })); }} data-testid="pipe-new">
@@ -52,12 +54,11 @@ export function PipelinePanel({ tick }: { tick: number }) {
             {open && earlierDone ? (
               <>
                 <label>Agent
-                  <select aria-label={`Agent for ${LABEL[r.stage].toLowerCase()}`} name={`pipe-${r.stage}-agent`} value={pick.agent} onChange={(e) => set({ agent: e.target.value, model: '', credits: false })}>
-                    <option value="claude-code">Claude Code</option>
-                    <option value="codex">Codex</option>
+                  <select aria-label={`Agent for ${LABEL[r.stage].toLowerCase()}`} name={`pipe-${r.stage}-agent`} value={pick.agent} onChange={(e) => set({ agent: e.target.value, model: e.target.value === 'claude-code' || e.target.value === 'codex' ? '' : 'default', credits: false })}>
+                    {choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </select>
                 </label>
-                {disc.data?.agents.find((a) => a.id === pick.agent)?.canStart === false ? <p className="alert warn small" role="status">{pick.agent === 'codex' ? 'Codex' : 'Claude Code'} is not ready on this computer. Connect and sign in with that agent before starting a stage.</p> : null}
+                {disc.data?.agents.find((a) => a.id === pick.agent)?.canStart === false ? <p className="alert warn small" role="status">{choices.find((a) => a.id === pick.agent)?.name ?? pick.agent} is not ready on this computer. Connect and sign in with that agent before starting a stage.</p> : null}
                 <ModelField agent={pick.agent} value={pick.model} onChange={(m) => set({ model: m, credits: false })} name={`pipe-${r.stage}-model`} models={disc.data?.models} width={170} credits={pick.credits} onCredits={(c) => set({ credits: c })} />
                 <button className="btn" data-testid={`pipe-auth-${r.stage}`} disabled={!pick.model || disc.data?.agents.find((a) => a.id === pick.agent)?.canStart === false || (mayUseCredits(pick.agent, pick.model) && !pick.credits)} onClick={() => void act(() => post('/api/pipeline/authorize', { stage: r.stage, agent: pick.agent, model: pick.model, acceptUsageCredits: pick.credits && mayUseCredits(pick.agent, pick.model) }))}>Authorize {LABEL[r.stage].toLowerCase()} with this model</button>
               </>

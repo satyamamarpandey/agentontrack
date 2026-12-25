@@ -14,6 +14,8 @@ export interface ActionRequest {
   roots?: string[];
   inputFingerprint: string;
   workspaceDigest: string;
+  /** The agent is waiting for this answer and nothing else checks the action, so what cannot be read is held for a person whatever the profile says. */
+  strictOpaque?: boolean;
 }
 
 export interface EffectVerdict {
@@ -121,7 +123,7 @@ export function decide(state: ProjectState, task: Task | null, req: ActionReques
     if (codexStrict && (effect.kind === 'mcp.call' || (effect.kind === 'exec.opaque' && req.tool !== 'shell'))) {
       verdict('deny', `Codex tool "${req.tool}" runs outside what AgentOnTrack can observe or scope, so it is never run automatically`); continue;
     }
-    const needs = state.policy.approvalRequired.includes(effect.kind) || scopeIssue !== null || (effect.kind === 'exec.opaque' && (state.policy.opaqueExec === 'approval' || codexStrict) &&!state.policy.opaqueAllow.includes(allowKey(effect.target)) && !(task?.criteria ?? []).some((c) => c.command && allowKey(c.command) === allowKey(effect.target)));
+    const needs = state.policy.approvalRequired.includes(effect.kind) || scopeIssue !== null || (effect.kind === 'exec.opaque' && (state.policy.opaqueExec === 'approval' || codexStrict || req.strictOpaque === true) &&!state.policy.opaqueAllow.includes(allowKey(effect.target)) && !(task?.criteria ?? []).some((c) => c.command && allowKey(c.command) === allowKey(effect.target)));
     if (!needs) { verdict('allow', 'no rule requires approval'); continue; }
     const why = scopeIssue ?? `${effect.kind} requires human approval`;
     if (features.goalBinding && !task) { verdict('deny', `${why}; no active task, so no approval can be bound. Create and activate a task`); continue; }

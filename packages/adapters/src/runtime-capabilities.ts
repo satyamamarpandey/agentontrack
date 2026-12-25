@@ -63,10 +63,25 @@ const terminalOnly = (extra: Partial<RuntimeCapabilities>): RuntimeCapabilities 
 });
 
 /** Every platform other than Claude Code: found if installed, hooks written from its documentation. No session capability is claimed. */
-const other = (id: string): RuntimeCapabilities => terminalOnly({
+/** Started over the Agent Client Protocol. Run on real programs with a scripted model only, so nothing here rises above "unverified". */
+const ACP = 'benchmarks/results/acp-certification.json';
+const started: Partial<RuntimeCapabilities> = {
+  startSession: unv(`Started over the Agent Client Protocol. What was run on the real program, with a scripted model, is in ${ACP}.`),
+  sendPrompt: unv(`Sent over the same protocol. See ${ACP}.`),
+  streamOutput: unv(`Messages, tool calls and permission requests are read from the protocol. See ${ACP}.`),
+  cancel: unv('The agent is asked to stop and its process is then ended. Tested with a stand-in program.'),
+  modelDiscovery: unv('The models the agent itself lists when it starts. Listing one does not prove a plan includes it.'),
+  sessionResume: unv(`Continued through the protocol where the agent offers it. See ${ACP}.`),
+  contextHandoff: unv('Another agent can be started on a handoff from the record. Tested with stand-in programs.'),
+};
+/** No hook adapter here: only the agent's own requests come before an action. */
+const asksOnly = (id: string): RuntimeCapabilities => terminalOnly({ ...started,
+  toolUseObservation: unv(`Actions are recorded as the agent reports them. See ${ACP} for "${id}".`),
+  approvalInterception: unv(`Only actions the agent asks about can be held. An unasked one is seen when it is reported. See ${ACP} for "${id}".`),
+});
+const other = (id: string): RuntimeCapabilities => terminalOnly({ ...started,
   toolUseObservation: unv(`See ${CERT} for "${id}": observation is not certified on a hosted model.`),
-  approvalInterception: unv(`See ${CERT} for "${id}": a held action is not certified on a hosted model.`),
-  modelDiscovery: unv('No model list is read.'),
+  approvalInterception: unv(`See ${CERT} for "${id}": a held action is not certified on a hosted model. When started from AgentOnTrack the gate can be the agent's own request instead of its hook: see ${ACP}.`),
 });
 
 export const RUNTIME_CAPABILITIES: Record<string, RuntimeCapabilities> = {
@@ -81,8 +96,9 @@ export const RUNTIME_CAPABILITIES: Record<string, RuntimeCapabilities> = {
     approvalInterception: sup('Default transport is `codex app-server` with approvalPolicy `untrusted`: each action Codex asks to take waits for AgentOnTrack, answered from the same decision engine and approval records as the hooks; accept is one-time only and anything not understood is declined. Real Codex asked for approval and the decline path kept a file from being deleted, one trial (benchmarks/results/live-codex-resume.json); accept after a person approved was exercised in a real cross-review (benchmarks/results/live-handoff-run2-wrong-hooks-check.json, three approvals). Also fixture-tested (packages/adapters/test/codex-appserver.test.ts, packages/companion/test/codex-appserver-run.test.ts); method and field names are unconfirmed against a real Codex.', 'benchmarks/results/live-codex-resume.json'),
     attachments: unv('Images passed as localImage inputs (app-server) or --image (exec). Fixture-tested only.'),
   }),
-  hermes: terminalOnly({ usageReporting: unv('Field names unverified.') }),
+  hermes: terminalOnly({ ...started, usageReporting: unv('Field names unverified.') }),
   gemini: other('gemini'), opencode: other('opencode'), cline: other('cline'), copilot: other('copilot'),
+  antigravity: asksOnly('antigravity'), qwen: asksOnly('qwen'), kimi: asksOnly('kimi'), vibe: asksOnly('vibe'), goose: asksOnly('goose'), junie: asksOnly('junie'), auggie: asksOnly('auggie'),
   cursor: other('cursor'), devin: other('devin'), kiro: other('kiro'),
 };
 

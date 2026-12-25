@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: many agents, one project (source only, not in a download)
+
+- **AgentOnTrack starts most agents people use, not only Claude Code and Codex.** One transport, the Agent Client Protocol, for Gemini CLI, Antigravity CLI, Copilot CLI, Cursor CLI, OpenCode, Cline CLI, Kiro CLI, Devin CLI, Qwen Code, Kimi Code CLI, Mistral Vibe, Goose, Hermes, Junie CLI and Auggie CLI. What was really run is in `benchmarks/results/acp-certification.json`; a listed agent is not a tested one.
+- **Two kinds of gate, always named.** With a hook, the hook decides before each action, and the agent does not start unless that hook refuses a test request. Without one, only the agent's own request for permission comes first. A person connects such an agent after reading that, and an action it takes unasked that the policy would not allow ends the run. That is detection, not prevention, and the record says so.
+- **One shared project.** Every started agent gets the goal, decisions, evidence and handoff tools over MCP, and any agent can hand its work to any other, to review it (read-only for agents started this way) or to go on with it. Approvals are never passed on. No agent starts another by itself.
+- **Your own agent.** Add any program that speaks the protocol, with the same confirmation as an approval.
+- **Hermes** can be started. AgentOnTrack checks that its hook is in the person's Hermes config, fails closed and was accepted by Hermes, and shows the missing step. It does not edit that file.
+- AgentOnTrack never answers "always allow", never signs in to an agent, and removes provider key variables from the programs it starts unless paid API mode is on.
+- OpenCode installed through npm on Windows can be started: its launcher points at a real program, which AgentOnTrack now reads.
+- Found by running the real programs and fixed: Copilot CLI's summary of a command counted as a second command and asked twice; the names Copilot, Goose, Qwen Code and Hermes give AgentOnTrack's own tools were not recognised; OpenCode's first start in a project can take two minutes; an agent that switched to a mode that does not ask could still end as finished; Gemini CLI skips its hooks when another program starts it, so its hook is not counted as its gate there.
+
 ## Unreleased: website redesign and invitation-only early access
 
 Website and accounts only; the desktop program is unchanged from rc.7.

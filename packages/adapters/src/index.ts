@@ -1,3 +1,4 @@
+import { isOwnToolName } from './acp.js';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
@@ -77,6 +78,8 @@ export function mapHermesTool(tool: string, input: any): MappedAction {
     const inner = input.calls.map((c: any) => mapHermesTool(String(c?.name ?? ''), c?.arguments));
     return { effects: inner.flatMap((m: MappedAction) => m.effects), opaque: inner.some((m: MappedAction) => m.opaque), coverage: 'enforced' };
   }
+  // AgentOnTrack's own state tools. Hermes adds "editor" and a short code to the name of a server it was given over ACP.
+  if (tool.startsWith('mcp') && isOwnToolName(tool)) return { effects: [], opaque: false, coverage: 'enforced', readOnlyTool: true };
   switch (tool) {
     case 'terminal': {
       const c = classifyCommand(String(input?.command ?? ''));
@@ -226,6 +229,7 @@ function handleHermesHook(project: Project, rawStdin: string): HookOutput {
   const runtime = 'hermes';
   const base = { runtime, ...(p.session_id ? { sessionId: p.session_id } : {}), ...(p.cwd ? { cwd: p.cwd } : {}) };
   const block = (reason: string): HookOutput => ({ exitCode: 0, stdout: JSON.stringify({ decision: 'block', reason }) });
+  if (p.session_id === 'agentontrack-selftest') return block('AgentOnTrack self-test');
   switch (p.hook_event_name) {
     case 'on_session_start':
       if (p.session_id) project.bindSession(p.session_id);
@@ -558,6 +562,9 @@ export * from './auth-mode.js';
 export * from './proctree.js';
 export * from './win-launch.js';
 export * from './codex-tools.js';
+export * from './acp.js';
+export { hermesGate, hermesHome, hermesSelfTest, readHermesHook, type HermesGate } from './hermes.js';
+export * from './acp-agents.js';
 
 /**
  * A worktree is a separate folder, so an agent started there does not see the project's untracked hook settings. This copies the project's AgentOnTrack

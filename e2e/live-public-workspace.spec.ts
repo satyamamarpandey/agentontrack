@@ -97,7 +97,7 @@ test('deployed site, workspace composer: pair, connect, goal, task, denied and a
     // The agent catalog lists every platform, and says what is installed here without a click.
     await go(page, 'Agents');
     await expect(page.getByTestId('agent-claude-code').getByTestId('agent-state')).toBeVisible();
-    await expect(page.getByTestId('agent-antigravity')).toContainText('Not supported');
+    await expect(page.getByTestId('agent-antigravity')).toContainText(/Not supported|Start not tested/);
     await expect(page.getByTestId('agent-cursor').getByTestId('agent-support')).toHaveText('Not tested');
     await go(page, 'Projects');
     await page.getByTestId('project-card').first().getByRole('button').first().click();

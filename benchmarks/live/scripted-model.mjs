@@ -93,6 +93,7 @@ export async function startScriptedModel() {
     req.on('data', (d) => { raw += d; });
     req.on('end', () => {
       seen.requests++;
+      seen.userText = (seen.userText ?? '') + raw;
       const url = req.url.split('?')[0];
       let b = {};
       try { b = JSON.parse(raw || '{}'); } catch { /* not JSON */ }

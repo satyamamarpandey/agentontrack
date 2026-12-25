@@ -91,6 +91,8 @@ export interface PreActionInput {
   rawInput?: unknown;
   /** A dedicated read tool cannot change files, so it skips the workspace scan. Shell commands never set this. */
   skipObservation?: boolean;
+  /** See ActionRequest.strictOpaque. */
+  strictOpaque?: boolean;
 }
 
 export interface PreActionResult extends DecisionResult {
@@ -477,6 +479,15 @@ export class Project {
     return { quarantined: incidentDir, keptEvents: kept, problems: report.problems };
   }
 
+  /** What the policy says about an action, without recording a request, asking anyone or spending an approval. For an action that was already begun. */
+  wouldDecide(input: PreActionInput): DecisionResult {
+    const s = this.state();
+    return decide(s, this.taskForSession(s, input.sessionId), {
+      runtime: input.runtime, tool: input.tool, effects: input.effects, opaque: input.opaque, coverage: input.coverage, cwd: input.cwd ?? this.root,
+      roots: (s.worktrees ?? []).filter((w) => w.status === 'active').map((w) => w.path), inputFingerprint: sha256(canonical({ tool: input.tool, input: input.rawInput ?? null })), workspaceDigest: s.lastDigest ?? '',
+    }, this.root, this.features, new Date());
+  }
+
   preAction(input: PreActionInput): PreActionResult {
     if (input.sessionId) this.bindSession(input.sessionId);
     const initial = this.state();
@@ -502,7 +513,7 @@ export class Project {
       const task = this.taskForSession(s, input.sessionId);
       const req: ActionRequest = {
         runtime: input.runtime, tool: input.tool, effects: input.effects, opaque: input.opaque, coverage: input.coverage,
-        cwd: input.cwd ?? this.root, roots: (s.worktrees ?? []).filter((w) => w.status === 'active').map((w) => w.path), inputFingerprint: sha256(canonical({ tool: input.tool, input: input.rawInput ?? null })), workspaceDigest: digest,
+        cwd: input.cwd ?? this.root, roots: (s.worktrees ?? []).filter((w) => w.status === 'active').map((w) => w.path), inputFingerprint: sha256(canonical({ tool: input.tool, input: input.rawInput ?? null })), workspaceDigest: digest, ...(input.strictOpaque ? { strictOpaque: true } : {}),
       };
       const now = new Date();
       const result = decide(s, task, req, this.root, this.features, now);

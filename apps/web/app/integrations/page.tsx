@@ -20,7 +20,7 @@ export default function Integrations() {
 
       {starts ? <>
         <h2 id="one-place">Many agents, one project</h2>
-        <p>Claude Code and Codex start through their own interfaces. Most other agents start through the Agent Client Protocol, which their makers publish. They share the project's goal, approvals, decisions and evidence, and one can hand its work to another. You can also add an agent of your own that speaks the protocol. This is in the current source and not yet in a download.</p>
+        <p>Claude Code and Codex start through their own interfaces. Most other agents start through the Agent Client Protocol, which their makers publish. They share the project's goal, approvals, decisions and evidence, and one can hand its work to another. You can also add an agent of your own that speaks the protocol. This is in the 1.0.0-rc.10 pre-release; the plain installer does not install it.</p>
         <p>These runs used each maker's real program with a scripted model, on {starts.asOf}. They test the program and the gate, not how a model behaves. Where the agent's hook was seen working this way, it decides before each action. For the others, only the agent's own request for permission comes first: an action it takes without asking is noticed afterwards, and ends the run if your policy did not allow it.</p>
         <div className="table-wrap" tabIndex={0}><table data-testid="start-table">
           <thead><tr><th scope="col">Agent</th><th scope="col">Started by AgentOnTrack</th><th scope="col">What was run</th><th scope="col">What comes before an action</th></tr></thead>

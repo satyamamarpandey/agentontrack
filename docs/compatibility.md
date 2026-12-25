@@ -23,7 +23,7 @@ Labels: **live model** means the real agent with a real model. **Scripted model*
 
 An approval given on one agent does not carry over to another unless you made it portable. This was tested between real Codex and real Hermes with a scripted model.
 
-## Agents started over the Agent Client Protocol (current source, not yet in a download)
+## Agents started over the Agent Client Protocol (from 1.0.0-rc.10, a pre-release)
 
 The record is `benchmarks/results/acp-certification.json`, made by `node benchmarks/live/acp-checks.mjs <agent>` and `node benchmarks/live/acp-record.mjs`. Each run uses the maker's real program and a scripted model: start, shared state over MCP, a push held, denied and then allowed once, a file change inside and outside the scope, a read-only run, and continuing a session. Windows runs are from one machine, Linux and macOS runs from public CI (`acp-checks`). Cline and Kimi were run on Windows only.
 

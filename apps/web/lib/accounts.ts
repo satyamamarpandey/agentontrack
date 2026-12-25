@@ -2,7 +2,7 @@
 // site, or was signed in before. What this may store is fixed here and in firestore.rules, which is the only authority: this file is a client.
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
-import { connectAuthEmulator, createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth, GithubAuthProvider, GoogleAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPopup, signOut, updateProfile, type AuthProvider, type User } from 'firebase/auth';
+import { applyActionCode, checkActionCode, confirmPasswordReset, connectAuthEmulator, createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, getAuth, GithubAuthProvider, GoogleAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPopup, signOut, updateProfile, type AuthProvider, type User } from 'firebase/auth';
 import { collection, connectFirestoreEmulator, deleteDoc, deleteField, doc, getDoc, getDocs, getFirestore, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { BASE_PATH, SIGNED_IN_FLAG } from './accounts-config';
 import type { Application } from './early-access';
@@ -134,6 +134,14 @@ export async function sendVerification(): Promise<void> {
   if (!user) throw new Error('You are signed out.');
   await sendEmailVerification(user, { url: `${location.origin}${BASE_PATH}/join/` });
 }
+
+/** The address an emailed account link is about. Reading it does not use the link up. */
+export async function readActionCode(code: string): Promise<string> {
+  const { data } = await checkActionCode(connect().auth, code);
+  return data.email ?? '';
+}
+export async function spendActionCode(code: string): Promise<void> { await applyActionCode(connect().auth, code); }
+export async function setNewPassword(code: string, password: string): Promise<void> { await confirmPasswordReset(connect().auth, code, password); }
 
 /** After the person clicked the link in their inbox: picks up the new state, and gets a token that carries it, so the rules see it. */
 export async function refreshVerified(): Promise<boolean> {

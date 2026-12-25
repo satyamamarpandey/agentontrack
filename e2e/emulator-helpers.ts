@@ -61,13 +61,12 @@ export async function markVerified(uid: string): Promise<void> {
   const r = await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:update`, { method: 'POST', headers: { 'content-type': 'application/json', ...OWNER }, body: JSON.stringify({ localId: uid, emailVerified: true }) });
   expect(r.status).toBe(200);
 }
-/** Follows the newest verification link the emulator holds for an address, as the person would from their inbox. */
-export async function followVerificationLink(email: string): Promise<void> {
-  const codes = await (await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/oobCodes`)).json() as { oobCodes: { email: string; requestType: string; oobLink: string }[] };
-  const mine = codes.oobCodes.filter((c) => c.email === email && c.requestType === 'VERIFY_EMAIL');
-  expect(mine.length, `a verification email for ${email}`).toBeGreaterThan(0);
-  const r = await fetch(mine.at(-1)!.oobLink);
-  expect(r.status).toBe(200);
+/** The code in the newest account email the emulator holds for an address, as the person would have it from their inbox. */
+export async function actionCode(email: string, requestType: 'VERIFY_EMAIL' | 'PASSWORD_RESET'): Promise<string> {
+  const codes = await (await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/oobCodes`)).json() as { oobCodes: { email: string; requestType: string; oobCode: string }[] };
+  const mine = codes.oobCodes.filter((c) => c.email === email && c.requestType === requestType);
+  expect(mine.length, `a ${requestType} email for ${email}`).toBeGreaterThan(0);
+  return mine.at(-1)!.oobCode;
 }
 
 /** What the administrator's console does: makes an account a member outright. Used to set up specs that are not about the invitation itself. */

@@ -109,7 +109,7 @@ test('privacy, terms and security say what accounts and early access store, and 
   await expect(page.locator('main')).toContainText('Optional accounts and early access');
   await expect(page.locator('main')).toContainText('one-way hashes');
   await page.goto(`${SITE}/terms/`);
-  await expect(page.locator('main')).toContainText('No hosted execution');
+  for (const text of ['Nothing of yours runs on a server of ours', 'at your own risk', "following your provider's terms", 'not permitted for commercial or hosted services', 'Limit of liability', 'rights you have as a consumer']) await expect(page.locator('main')).toContainText(text);
   if (GATED) await expect(page.locator('main')).toContainText('invited testers');
 });
 

@@ -19,7 +19,7 @@ describe('cleanApplication', () => {
     expect(fields(() => cleanApplication({ ...good, os: [], tools: [], frequency: '' }, 'popup', 2))).toEqual({ os: 'Choose at least one operating system.', tools: 'Choose at least one, or "None yet".', frequency: 'Choose how often you use AI coding agents.' });
     expect(fields(() => cleanApplication({ ...good, tools: ['other'], toolsOther: '' }, 'popup', 2)).toolsOther).toBe('Name the other tools.');
     expect(fields(() => cleanApplication({ ...good, os: ['amiga'] }, 'popup', 2)).os).toBe('Choose from the options listed.');
-    expect(fields(() => cleanApplication({ ...good, useCases: [], privacyAccepted: false }, 'popup', 3))).toEqual({ useCases: 'Choose at least one.', privacyAccepted: 'Please read the privacy notice and tick the box to apply.' });
+    expect(fields(() => cleanApplication({ ...good, useCases: [], privacyAccepted: false }, 'popup', 3))).toEqual({ useCases: 'Choose at least one.', privacyAccepted: 'Please read the privacy notice and terms, and tick the box to apply.' });
     const all = fields(() => cleanApplication({ ...EMPTY_INPUT }, 'popup', 'all'));
     expect(Object.keys(all).sort()).toEqual(['email', 'frequency', 'name', 'os', 'privacyAccepted', 'tools', 'useCases']);
     // A step check does not complain about later steps.

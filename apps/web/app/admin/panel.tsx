@@ -7,6 +7,7 @@ import { toast } from '../ui/toast';
 import { loadAccounts } from '../../lib/accounts-config';
 import type { Access, AdminData, AppRow, InviteRow, MemberRow } from '../../lib/accounts';
 import { csvCell, FREQUENCY_OPTIONS, labelOf, OS_OPTIONS, TOOL_OPTIONS, USE_OPTIONS } from '../../lib/early-access';
+import { gmailCompose, INVITE_SUBJECT, mailtoCompose, renderInvite } from '../../lib/invite-email';
 import type { Api } from '../sign-in/panel';
 
 type Tab = 'applications' | 'members' | 'invitations' | 'feedback' | 'audit' | 'insights';
@@ -39,6 +40,18 @@ function download(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement('a'); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
 }
+/** Formatted for mail programs that take it, plain text for the rest. */
+async function copyEmail(invite: Parameters<typeof renderInvite>[0]) {
+  const { html, text } = renderInvite(invite);
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);
+    toast('Email copied. Paste it into a new message.', 'good');
+  } catch {
+    try { await navigator.clipboard.writeText(text); toast('Copied as plain text. This browser cannot copy the design.', 'info'); }
+    catch { toast('The browser blocked copying. Copy the link below instead.', 'bad'); }
+  }
+}
+
 export function AdminPanel() {
   const [api, setApi] = useState<Api | null>(null);
   const [access, setAccess] = useState<Access | null>(null);
@@ -53,7 +66,7 @@ export function AdminPanel() {
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [days, setDays] = useState(14);
-  const [link, setLink] = useState<{ link: string; expiresAt: Date; email: string } | null>(null);
+  const [link, setLink] = useState<{ link: string; expiresAt: Date; email: string; name: string } | null>(null);
   const [confirm, setConfirm] = useState<{ title: string; detail: string; run: () => Promise<void>; danger?: boolean } | null>(null);
 
   const reload = async (a: Api) => { setData(await a.adminLoad()); };
@@ -239,10 +252,10 @@ export function AdminPanel() {
                   <button className="btn primary end-self" disabled={busy} data-testid="create-invite" onClick={() => act(async () => {
                     if (selInvite && inviteState(selInvite) === 'sent') await api!.adminRevokeInvite(selInvite.id, 'replaced by a new link');
                     const r = await api!.adminInvite(sel, days);
-                    setLink({ link: r.link, expiresAt: r.expiresAt, email: sel.email });
-                  })}><Icon name="mail" size={16} />{selInvite && inviteState(selInvite) === 'sent' ? 'New invitation link' : 'Create invitation link'}</button>
+                    setLink({ link: r.link, expiresAt: r.expiresAt, email: sel.email, name: sel.name });
+                  })}><Icon name="mail" size={16} />{selInvite && inviteState(selInvite) === 'sent' ? 'New invitation' : 'Create invitation'}</button>
                 </div>
-                <p className="small muted">The link appears once; copy it and send it to {sel.email} yourself. It works for that address only, once, until it expires. Making a new link revokes the previous one.</p>
+                <p className="small muted">You get a finished email to send to {sel.email} from your own mailbox. Its link works for that address only, once, until it expires. A new invitation revokes the previous one.</p>
                 {selInvite && inviteState(selInvite) === 'sent' ? <button className="btn small danger" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => act(() => api!.adminRevokeInvite(selInvite.id), 'Invitation revoked')}>Revoke the open invitation</button> : null}
               </div>
             )}
@@ -259,11 +272,19 @@ export function AdminPanel() {
       ) : null}
 
       {link ? (
-        <Modal label="Invitation link" onClose={() => setLink(null)} narrow testId="invite-link-dialog">
-          <h2>Send this link to {link.email}</h2>
-          <p className="small muted">Shown once. It expires {when(link.expiresAt)} and works for that address only.</p>
+        <Modal label="Invitation email" onClose={() => setLink(null)} testId="invite-link-dialog">
+          <h2>Send the invitation</h2>
+          <p className="small muted">To {link.email}. Shown once, so send it before you close this. It expires {when(link.expiresAt)}.</p>
+          <iframe className="mail-preview" title="Preview of the invitation email" sandbox="" srcDoc={renderInvite(link).html} data-testid="invite-preview" />
+          <ol className="small" style={{ margin: 0 }}><li>Copy the email.</li><li>Open a new message. The address and subject are filled in.</li><li>Paste, look it over, send.</li></ol>
+          <div className="row wrap">
+            <button className="btn primary" data-testid="copy-invite-email" onClick={() => void copyEmail(link)}><Icon name="copy" size={16} />Copy email</button>
+            <a className="btn" href={gmailCompose(link.email)} target="_blank" rel="noreferrer" data-testid="open-gmail"><Icon name="mail" size={16} />Open Gmail</a>
+            <a className="btn ghost" href={mailtoCompose(link.email)}>Other mail app</a>
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>Or send only the link:</p>
           <div className="input-wrap"><input readOnly value={link.link} aria-label="Invitation link" data-testid="invite-link" onFocus={(e) => e.currentTarget.select()} /><button type="button" className="icon-btn" aria-label="Copy link" onClick={() => navigator.clipboard?.writeText(link.link).then(() => toast('Invitation link copied', 'good'))}><Icon name="copy" /></button></div>
-          <div className="dialog-foot"><span className="small muted">Paste it into your own email or message to them.</span><button className="btn primary" onClick={() => setLink(null)}>Done</button></div>
+          <div className="dialog-foot"><span className="small muted">Subject: {INVITE_SUBJECT}</span><button className="btn primary" onClick={() => setLink(null)}>Done</button></div>
         </Modal>
       ) : null}
 

@@ -10,6 +10,16 @@ Firebase Authentication sends three messages for AgentOnTrack: confirm an addres
 - **What the stock email got wrong:** the sign-off and subject used `%APP_NAME%`, which Firebase filled with `project-331870830044`; a long bare link; no explanation. The values below write the product name in, so they do not depend on that setting.
 - **Rich layout (buttons, logo) is not claimed.** The console editor is for the message text and basic markup. The values below use only paragraphs and one link, which is what Firebase's own default uses.
 
+## Update, 2026-12-24: what the API does accept
+
+Tried field by field on the live project:
+
+- **Sender name: accepted.** All three templates now send as `AgentOnTrack`.
+- **Link address (`callbackUri`): accepted.** Links open the site's own page, `/auth/action/` (`apps/web/app/auth/action`). Undo by setting it back to `https://agentontrack-early-access.firebaseapp.com/__/auth/action`.
+- **Subject: refused** (`EMAIL_TEMPLATE_UPDATE_NOT_ALLOWED`) on all three. **Message:** refused for the password reset; for the other two the API answers 200 and changes nothing.
+
+So the one console step that matters most is the **public-facing name**, which the stock subjects and messages print. The invitation, the first email a tester sees, does not use Firebase at all: the admin page makes it (`apps/web/lib/invite-email.ts`) and the maintainer sends it from their own mailbox.
+
 ## Owner steps (about five minutes, console only)
 
 Open https://console.firebase.google.com/project/agentontrack-early-access/authentication/emails

@@ -32,7 +32,8 @@ export function InstallSteps() {
             <li>Running several phases in a row, repeating a phase until its checks pass, and phone-started runs are refused for agents signed in with a subscription. They need your own API key in paid API mode and a time-limited grant you create with the terminal confirmation code.</li>
             <li>Whether the providers' terms allow every way a tool like this can start Claude Code and Codex has not been confirmed by either provider. A single run you start yourself uses your own login on your own computer.</li>
             <li>Not equal to Claude Code or Codex: there is no fork, reasoning-effort choice, mid-run steering or queueing, native audio, or subagent management. Voice dictation has not been verified with a real microphone.</li>
-            <li>Not code-signed, and tested by the project itself only. Windows or macOS may warn about an unknown publisher.</li>
+            <li>Use the command above rather than a browser download: it checks the file's checksum, and it avoids the unknown-publisher warning a browser download can cause. The bundled Node.js program is signed by its maker on Windows and macOS. AgentOnTrack's own scripts are not code-signed.</li>
+            <li>Tested by the project itself only. <Link href="/terms">Terms</Link> apply: you use it at your own risk.</li>
           </ul>
           <p><a data-testid="preview-notes" href={`${RELEASES}/tag/v${PREVIEW_VERSION}`}>Release notes, checksums and downloads for {PREVIEW_VERSION}</a>. The stable release is unchanged and is the plain installer below.</p>
         </section>

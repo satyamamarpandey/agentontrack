@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import Link from '../link';
 import { Icon } from '../ui/icons';
@@ -45,6 +45,21 @@ export function JoinScreen() {
     loadAccounts().then(async (a) => { setApi(a); await proceed(a, await a.currentUser()); }).catch((e) => setStage({ kind: 'error', message: (e as Error).message, signedIn: false }));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // One look at a time: clicking the button can also bring the window to the front, and the invitation must be used only once.
+  const looking = useRef(false);
+  const continueIfConfirmed = async (a: Api, user: User): Promise<boolean> => {
+    if (looking.current) return true;
+    looking.current = true;
+    try { const ok = await a.refreshVerified(); if (ok) await proceed(a, user); return ok; } finally { looking.current = false; }
+  };
+  // Back from the confirmation email: carry on without another press. A failed look is silent; the button is still there.
+  useEffect(() => {
+    if (stage.kind !== 'verify' || !api) return;
+    const look = () => { if (document.visibilityState === 'visible') continueIfConfirmed(api, stage.user).catch(() => undefined); };
+    document.addEventListener('visibilitychange', look); window.addEventListener('focus', look);
+    return () => { document.removeEventListener('visibilitychange', look); window.removeEventListener('focus', look); };
+  }, [stage, api]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const card = (() => {
     switch (stage.kind) {
       case 'loading': return <p className="muted" role="status">One moment…</p>;
@@ -53,11 +68,11 @@ export function JoinScreen() {
       case 'verify': return (
         <div className="stack" data-testid="join-verify">
           <h2>Confirm your email address</h2>
-          <p>Your invitation is for <b>{stage.user.email}</b>. Confirm that this address is yours: press the button, open the email from AgentOnTrack, follow its link, then come back here.</p>
+          <p>Your invitation is for <b>{stage.user.email}</b>. Confirm that this address is yours: press the button, open the email from AgentOnTrack and follow its link. When you come back to this tab, it continues by itself.</p>
           {stage.note ? <p className="alert good" role="status">{stage.note}</p> : null}
           <div className="row">
             <button className="btn primary" disabled={busy} data-testid="send-verification" onClick={() => { setBusy(true); api!.sendVerification().then(() => setStage({ ...stage, sent: true, note: 'Sent. Check your inbox, and the spam folder if it is not there.' })).catch((e) => setStage({ ...stage, note: api!.explain(e) })).finally(() => setBusy(false)); }}>{stage.sent ? 'Send again' : 'Send confirmation email'}</button>
-            <button className="btn" disabled={busy} data-testid="verified-continue" onClick={() => { setBusy(true); api!.refreshVerified().then(async (ok) => { if (ok) await proceed(api!, stage.user); else setStage({ ...stage, note: 'Not confirmed yet. Follow the link in the email first, then press this again.' }); }).finally(() => setBusy(false)); }}>I have confirmed it</button>
+            <button className="btn" disabled={busy} data-testid="verified-continue" onClick={() => { setBusy(true); continueIfConfirmed(api!, stage.user).then((ok) => { if (!ok) setStage({ ...stage, note: 'Not confirmed yet. Follow the link in the email first, then press this again.' }); }).catch((e) => setStage({ ...stage, note: api!.explain(e) })).finally(() => setBusy(false)); }}>I have confirmed it</button>
           </div>
           <p className="small muted">Wrong account? <button type="button" className="link" onClick={() => api!.signOutHere().then(() => setStage({ kind: 'sign-in' }))}>Sign out</button> and use the invited address.</p>
         </div>
@@ -72,7 +87,7 @@ export function JoinScreen() {
             <li>Make sure an AI agent such as Claude Code or Codex is installed and logged in on your computer. AgentOnTrack supervises one; it does not provide one.</li>
             <li><Link href="/install">Install the desktop preview</Link> with the command for your system on the install page. Downloading the ZIP by itself does not install it. No administrator rights are needed.</li>
             <li>Run <code>agentontrack setup</code> in a project folder to connect your Claude Code or Codex, then <code>agentontrack dashboard --allow-public-site</code> to use the dashboard from this site.</li>
-            <li>Control it from your phone: your personal phone link is just below and on <Link href="/account">your account page</Link>. Phone control is experimental.</li>
+            <li>Later, your phone: phone control is experimental and switched off in the current preview. Your personal phone link is below and on <Link href="/account">your account page</Link>, ready for when it opens.</li>
             <li>Tell the maintainer what you find on the <Link href="/feedback">feedback page</Link>: bugs, ideas, and what felt wrong.</li>
           </ol>
           {uid ? <PhoneLinkCard uid={uid} /> : null}

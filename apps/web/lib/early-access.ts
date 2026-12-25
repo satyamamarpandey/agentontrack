@@ -82,7 +82,7 @@ export function cleanApplication(input: ApplicationInput, source: Application['s
     if (over(input.useCasesNote, LIMITS.note)) errors.useCasesNote = `Keep it under ${LIMITS.note} characters.`;
     if (over(input.challenge, LIMITS.challenge)) errors.challenge = `Keep it under ${LIMITS.challenge} characters.`;
     if (over(input.why, LIMITS.why)) errors.why = `Keep it under ${LIMITS.why} characters.`;
-    if (!input.privacyAccepted) errors.privacyAccepted = 'Please read the privacy notice and tick the box to apply.';
+    if (!input.privacyAccepted) errors.privacyAccepted = 'Please read the privacy notice and terms, and tick the box to apply.';
   }
   if (Object.keys(errors).length) throw new InvalidApplication(errors);
   const has = (s: string) => t(s).length > 0;

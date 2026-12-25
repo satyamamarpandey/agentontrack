@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { startCompanion, type Companion } from '../packages/companion/dist/index.js';
 import { Project } from '../packages/core/dist/index.js';
-import { clearEmulators, commit, DOCS, followVerificationLink, googlePopupSignIn, markVerified, ownerList, ownerRead, ownerWrite, readDoc, signInRest, signUpRest, str, uidOf } from './emulator-helpers';
+import { clearEmulators, commit, DOCS, actionCode, googlePopupSignIn, markVerified, ownerList, ownerRead, ownerWrite, readDoc, signInRest, signUpRest, str, uidOf } from './emulator-helpers';
 
 const ORIGIN = 'http://127.0.0.1:4199';
 const SITE = `${ORIGIN}/agentontrack`;
@@ -147,7 +147,33 @@ test('the administrator signs in, is recognised only once listed as administrato
   expect((await ownerRead(`applications/${APPLICANT_ID}`))!.status).toBe('approved');
   const audit = await ownerList('audit');
   expect(audit.map((a) => a.data.action).sort()).toEqual(['approve', 'invite', 'note']);
+  // The finished email: the preview shows it, copying gives the design and a plain version, and the compose link never carries the invitation.
+  await expect(apage.frameLocator('[data-testid="invite-preview"]').getByRole('link', { name: 'Accept your invitation' })).toHaveAttribute('href', inviteLink);
+  expect(await apage.getByTestId('open-gmail').getAttribute('href')).not.toContain(token);
+  await apage.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await apage.getByTestId('copy-invite-email').click();
+  await expect(apage.getByTestId('toast').filter({ hasText: 'Email copied' })).toBeVisible();
+  const copied = await apage.evaluate(async () => { const [i] = await navigator.clipboard.read(); return { html: await (await i!.getType('text/html')).text(), text: await (await i!.getType('text/plain')).text() }; });
+  expect(copied.html).toContain(token); expect(copied.text).toContain(inviteLink);
   await apage.getByRole('button', { name: 'Done' }).click();
+});
+
+test('a password reset link leads to the site, sets the new password once, and the old one stops working', async ({ page }) => {
+  const email = 'forgot@example.com';
+  await signUpRest(email, 'old-password-1');
+  await page.goto(`${SITE}/sign-in/`);
+  await page.getByRole('button', { name: 'Reset password' }).click();
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByTestId('email-submit').click();
+  await expect(page.getByTestId('account-note')).toContainText('on its way', { timeout: 15_000 });
+  const code = await actionCode(email, 'PASSWORD_RESET');
+  await page.goto(`${SITE}/auth/action/?mode=resetPassword&oobCode=${code}`);
+  await expect(page.getByTestId('action-ready')).toContainText(email, { timeout: 20_000 });
+  await page.getByLabel('New password').fill('new-password-22');
+  await page.getByTestId('action-submit').click();
+  await expect(page.getByTestId('action-done')).toContainText('Password changed');
+  expect(await signInRest(email, 'new-password-22')).toBeTruthy();
+  expect(await signInRest(email, 'old-password-1').catch(() => null)).toBeFalsy();
 });
 
 test('black box: the invitation cannot be used by another account, read without the right address, or redeemed twice; an expired one is dead', async () => {
@@ -187,8 +213,18 @@ test('the applicant opens the link, creates the account with the invited address
   // Pressing "confirmed" before following the link is refused honestly.
   await tpage.getByTestId('verified-continue').click();
   await expect(tpage.getByRole('status')).toContainText('Not confirmed yet');
-  await followVerificationLink(APPLICANT);
-  await tpage.getByTestId('verified-continue').click();
+  // The emailed link leads to the site's own page. Opening it changes nothing; pressing the button confirms, and the invitation tab carries on when it is shown again.
+  const code = await actionCode(APPLICANT, 'VERIFY_EMAIL');
+  const mail = await tpage.context().newPage();
+  await mail.goto(`${SITE}/auth/action/?mode=verifyEmail&oobCode=${code}&apiKey=x&lang=en`);
+  await expect(mail.getByTestId('action-ready')).toContainText(APPLICANT, { timeout: 20_000 });
+  expect(mail.url()).not.toContain(code);
+  await mail.getByTestId('action-submit').click();
+  await expect(mail.getByTestId('action-done')).toContainText('Email confirmed');
+  await mail.goto(`${SITE}/auth/action/?mode=verifyEmail&oobCode=${code}`);
+  await expect(mail.getByTestId('action-bad')).toContainText('used or has expired');
+  await mail.close();
+  await tpage.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(tpage.getByTestId('join-done')).toBeVisible({ timeout: 30_000 });
   // Everyone who signs up through an invitation is handed their own phone link on the same screen.
   await expect(tpage.getByTestId('phone-link-card')).toBeVisible();

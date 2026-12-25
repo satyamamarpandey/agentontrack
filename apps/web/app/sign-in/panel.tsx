@@ -107,6 +107,7 @@ export function SignInPanel({ allowCreate = false, onSignedIn, intro, next }: { 
           </form>
         </>
       ) : null}
+      {allowCreate ? <p className="small muted">By creating an account you accept the <Link href="/terms">terms</Link>. You are responsible for following your own AI provider's terms.</p> : null}
       {!allowCreate ? <p className="small muted">No account yet? Accounts are created from an invitation. <Link href="/early-access">Apply for early access</Link>.</p> : null}
       {next !== 'join' ? <p className="small"><a href={`${BASE_PATH}/dashboard/`}>Skip this: continue to the dashboard</a></p> : null}
     </div>

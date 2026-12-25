@@ -10,6 +10,13 @@ export default function Changelog() {
       {PREVIEW_PUBLISHED ? <>
         <h2>{PREVIEW_VERSION} (preview, published as a pre-release)</h2>
         <ul>
+          <li>A security release: if you run 1.0.0-rc.7 or earlier, upgrade. It fixes what the project found in its own audit; nobody independent has reviewed it. Among the fixes: more ways to push, publish or upload are recognised and held for you, and other programs on your computer can no longer act as the dashboard.</li>
+          <li>Codex: each file edit is judged by the files it touches, a command that cannot be read waits for your approval, and Codex does not start if one of its tools cannot be kept behind the approvals.</li>
+          <li>Home is the first screen: pick a project and an agent, describe the task, press Start. The page no longer waits for the agent check after pairing.</li>
+          <li>After upgrading, each browser pairs with the dashboard once more. Your projects stay connected.</li>
+        </ul>
+        <h2>1.0.0-rc.7 (pre-release)</h2>
+        <ul>
           <li>Desktop only. Phone control is switched off in this build.</li>
           <li>Running several phases in a row, repeating a phase until its checks pass, and phone-started runs are refused for agents signed in with a subscription by the program itself; they need your own API key in paid API mode and a time-limited grant created with the terminal confirmation code.</li>
           <li>Sessions pane with New session, resume and history for sessions AgentOnTrack started, with Claude Code and Codex, read-only sessions, and image, PDF (Claude Code only) and text attachments.</li>

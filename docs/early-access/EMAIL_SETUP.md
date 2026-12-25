@@ -15,10 +15,14 @@ Firebase Authentication sends three messages for AgentOnTrack: confirm an addres
 Tried field by field on the live project:
 
 - **Sender name: accepted.** All three templates now send as `AgentOnTrack`.
-- **Link address (`callbackUri`): accepted.** Links open the site's own page, `/auth/action/` (`apps/web/app/auth/action`). Undo by setting it back to `https://agentontrack-early-access.firebaseapp.com/__/auth/action`.
+- **Link address (`callbackUri`): refused** (`EMAIL_TEMPLATE_UPDATE_NOT_ALLOWED`; writing the value it already has answers 200, which proves nothing). The emails still open Firebase's stock page. The site's own page, `/auth/action/`, is live and works with real codes from this project, and is waiting for the console step below.
 - **Subject: refused** (`EMAIL_TEMPLATE_UPDATE_NOT_ALLOWED`) on all three. **Message:** refused for the password reset; for the other two the API answers 200 and changes nothing.
 
-So the one console step that matters most is the **public-facing name**, which the stock subjects and messages print. The invitation, the first email a tester sees, does not use Firebase at all: the admin page makes it (`apps/web/lib/invite-email.ts`) and the maintainer sends it from their own mailbox.
+Two console steps are left, for the owner:
+
+1. **Name:** Project settings, General, Public-facing name: `AgentOnTrack`. The stock subjects and messages print it.
+2. **Links:** Authentication, Templates, any template, pencil, "Customize action URL": `https://pandeysatyam.com/agentontrack/auth/action/`. One value serves all templates. To undo, put back `https://agentontrack-early-access.firebaseapp.com/__/auth/action`.
+ The invitation, the first email a tester sees, does not use Firebase at all: the admin page makes it (`apps/web/lib/invite-email.ts`) and the maintainer sends it from their own mailbox.
 
 ## Owner steps (about five minutes, console only)
 

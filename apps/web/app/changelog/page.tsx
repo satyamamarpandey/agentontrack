@@ -10,6 +10,15 @@ export default function Changelog() {
       {PREVIEW_PUBLISHED ? <>
         <h2>{PREVIEW_VERSION} (preview, published as a pre-release)</h2>
         <ul>
+          <li>Speak a task and see it tidied up before anything is sent. Claude Code and Codex use your own allowance to tidy their prompts.</li>
+          <li>Your phone can tell you when a usage limit resets. You can queue a task, and, if you turn it on, have it start once at the reset with nobody there. No provider has confirmed this is allowed on a subscription; the risk is yours.</li>
+          <li>Give a folder or a drive to your phone, at the computer. The phone can then see folder names, make folders, open them as separate projects and run several agents at once. <code>agentontrack remote setup</code> sets this up once.</li>
+          <li>Keeping folders apart blocks the ordinary ways out. It is not a sandbox: a determined agent or a script gets round it.</li>
+          <li>A correction: earlier versions were described as having phone control switched off. The downloads hold no account settings, but this website does and passes them to a computer a member links, so it was not switched off.</li>
+          <li>Not tested: a physical phone, a real microphone, a real usage limit, and a real restart with start-at-login.</li>
+        </ul>
+        <h2>1.0.0-rc.10 (pre-release)</h2>
+        <ul>
           <li>AgentOnTrack can start many more agents, not only Claude Code and Codex: among them Gemini CLI, Copilot CLI, OpenCode, Hermes, Goose, Qwen Code and Mistral Vibe. The <a href="../integrations/#one-place">Integrations page</a> says what was tested for each, and what was not.</li>
           <li>Hand work from any connected agent to any other, to review it or to go on with it. The goal, decisions and evidence go along; approvals do not.</li>
           <li>Add an agent of your own that speaks the Agent Client Protocol.</li>

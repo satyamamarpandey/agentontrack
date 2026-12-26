@@ -28,7 +28,7 @@ export function InstallSteps() {
           <Term label="Install the preview on Linux">{`curl -fsSL https://pandeysatyam.com/agentontrack/install.sh | sh -s -- --version ${PREVIEW_VERSION}`}</Term>
           <p className="muted small">Then open a <b>new</b> terminal, so the PATH change applies, and check it: <code>agentontrack --version</code> should print {PREVIEW_VERSION}. Next, in your project folder: <code>agentontrack setup</code>. You can read the scripts first: <a href="https://pandeysatyam.com/agentontrack/install.ps1">install.ps1</a> and <a href="https://pandeysatyam.com/agentontrack/install.sh">install.sh</a> are plain text.</p>
           <ul>
-            <li>Desktop only. Phone control is switched off in this preview.</li>
+            <li>Phone control is experimental. A member can link a computer from this website; it has not been tested with a physical phone, so do not rely on a phone to stop an agent.</li>
             <li>Running several phases in a row, repeating a phase until its checks pass, and phone-started runs are refused for agents signed in with a subscription. They need your own API key in paid API mode and a time-limited grant you create with the terminal confirmation code.</li>
             <li>Whether the providers' terms allow every way a tool like this can start Claude Code and Codex has not been confirmed by either provider. A single run you start yourself uses your own login on your own computer.</li>
             <li>Not equal to Claude Code or Codex: there is no fork, reasoning-effort choice, mid-run steering or queueing, native audio, or subagent management. Voice dictation has not been verified with a real microphone.</li>

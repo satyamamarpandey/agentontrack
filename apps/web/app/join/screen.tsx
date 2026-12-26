@@ -87,7 +87,7 @@ export function JoinScreen() {
             <li>Make sure an AI agent such as Claude Code or Codex is installed and logged in on your computer. AgentOnTrack supervises one; it does not provide one.</li>
             <li><Link href="/install">Install the desktop preview</Link> with the command for your system on the install page. Downloading the ZIP by itself does not install it. No administrator rights are needed.</li>
             <li>Run <code>agentontrack setup</code> in a project folder to connect your Claude Code or Codex, then <code>agentontrack dashboard --allow-public-site</code> to use the dashboard from this site.</li>
-            <li>Later, your phone: phone control is experimental and switched off in the current preview. Your personal phone link is below and on <Link href="/account">your account page</Link>, ready for when it opens.</li>
+            <li>Later, your phone: phone control is experimental and has not been tested with a physical phone. Your personal phone link is below and on <Link href="/account">your account page</Link>.</li>
             <li>Tell the maintainer what you find on the <Link href="/feedback">feedback page</Link>: bugs, ideas, and what felt wrong.</li>
           </ol>
           {uid ? <PhoneLinkCard uid={uid} /> : null}

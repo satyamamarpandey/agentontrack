@@ -381,7 +381,7 @@ test('a preview release is shown on its own, never as the stable download, and t
     if (on) {
       const sec = page.getByTestId('preview-release');
       await expect(sec).toContainText('not the stable release');
-      await expect(sec).toContainText('Phone control is switched off');
+      await expect(sec).toContainText('Phone control is experimental');
       await expect(sec).toContainText(`--version ${version}`);
       await expect(sec).toContainText(`AOT_VERSION = '${version}'`);
       await expect(page.getByTestId('preview-notes')).toHaveAttribute('href', `https://github.com/satyamamarpandey/agentontrack/releases/tag/v${version}`);

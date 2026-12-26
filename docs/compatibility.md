@@ -44,7 +44,8 @@ Enforced by the companion program itself, not only by the screen. Details and th
 |---|---|---|
 | One run, started by a person clicking Start | On, with the person's own login | On, with the person's own login |
 | Build, then a separate click to review it (`Review this run`) | On, two single runs | On, two single runs |
-| One-click build then review (cross-review), continue over several phases, retry loops, unattended runs | Refused on a subscription login. Allowed only with the person's own API key in paid API mode and a time-limited grant made with the terminal confirmation code | Same |
+| One-click build then review (cross-review), continue over several phases, retry loops, unattended runs (except Auto-start, next row) | Refused on a subscription login. Allowed only with the person's own API key in paid API mode and a time-limited grant made with the terminal confirmation code | Same |
+| Auto-start (in the source, not in any download): one queued task starts once when the usage limit resets | Off by default; turned on at the computer with the confirmation code. Works with a subscription login. Not confirmed by any provider | Same |
 | Started from a phone | Off in the releases; refused unless a separate setting is on | Same |
 | Hosted or commercial | Not offered | Not offered |
 

@@ -33,9 +33,9 @@ export const AUDIO_ATTACHMENT = {
 export const UNSUPPORTED_FALLBACK = "Voice dictation is not available in this browser. Use your keyboard's or operating system's dictation instead.";
 
 export const CONSENT_NOTICE =
-  "Dictation uses your browser's built-in speech recognition. In Chrome, Edge and Safari the browser sends your microphone audio to the browser vendor's speech service to turn it into text. This app does not receive or store the audio. Text only enters the box after you dictate, and nothing is sent until you press send yourself.";
+  "Dictation uses your browser's built-in speech recognition. In Chrome, Edge and Safari the browser sends your microphone audio to the browser vendor's speech service to turn it into text. This app does not receive or store the audio. Text only enters the box after you dictate. When you then press Start or Send, the text is refined first and shown to you: by Claude Code or Codex if that is the agent you chose, which sends the text to that provider, or otherwise by a simple tidy on your computer with no model. It goes to an agent to work on only when you press again.";
 
-export const CONSENT_KEY = 'aot.dictation.consent.v1';
+export const CONSENT_KEY = 'aot.dictation.consent.v2';
 
 // Minimal shapes of the Web Speech API we rely on.
 export interface SpeechAlternativeLike { transcript: string }

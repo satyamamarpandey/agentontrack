@@ -10,7 +10,7 @@ import { installHooks } from '@agentontrack/adapters';
 import { Project } from '@agentontrack/core';
 import { startCompanion, type Companion } from '../src/index.js';
 
-// FAKE_MODE: recovers = the first turn fails a command and the second succeeds; stubborn = every turn fails; fine = the command works.
+// FAKE_MODE: recovers = the first turn fails a command and the second succeeds; stubborn = every turn fails; fine = the command works; refused = the command was declined.
 const FAKE = `
 import { createInterface } from 'node:readline';
 import { appendFileSync } from 'node:fs';
@@ -28,7 +28,7 @@ createInterface({ input: process.stdin }).on('line', (l) => {
     const mode = process.env.FAKE_MODE;
     const ok = mode === 'fine' || (mode === 'recovers' && turns > 1);
     out({ method: 'item/started', params: { item: { type: 'commandExecution', command: 'write hello.txt' } } });
-    out({ method: 'item/completed', params: { item: ok ? { type: 'commandExecution', command: 'write hello.txt', status: 'completed', exitCode: 0 } : { type: 'commandExecution', command: 'write hello.txt', status: 'failed', exitCode: 1, aggregatedOutput: 'MethodInvocationNotSupportedInConstrainedLanguage' } } });
+    out({ method: 'item/completed', params: { item: ok ? { type: 'commandExecution', command: 'write hello.txt', status: 'completed', exitCode: 0 } : { type: 'commandExecution', command: 'write hello.txt', status: mode === 'refused' ? 'declined' : 'failed', exitCode: 1, aggregatedOutput: 'MethodInvocationNotSupportedInConstrainedLanguage' } } });
     out({ method: 'item/completed', params: { item: { type: 'agentMessage', text: ok ? 'done' : '' } } });
     out({ method: 'turn/completed', params: { turn: { id: 't' + turns, status: 'completed' } } });
   }
@@ -91,6 +91,13 @@ describe('a Codex command that failed', () => {
     expect(turns).toHaveLength(1);
     expect(events.some((e) => e.startsWith('[recovery]'))).toBe(false);
     expect(events.some((e) => e.startsWith('[unresolved]'))).toBe(true);
+  });
+
+  it('does not ask Codex to try another way after a refusal', async () => {
+    const { turns, events } = await runIt('refused');
+    expect(turns).toHaveLength(1);
+    expect(events.some((e) => e.includes('did not succeed: declined'))).toBe(true);
+    expect(events.some((e) => e.startsWith('[recovery]'))).toBe(false);
   });
 
   it('causes no recovery turn and no warning when the command worked', async () => {

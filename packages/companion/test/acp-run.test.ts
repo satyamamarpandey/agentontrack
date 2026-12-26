@@ -41,8 +41,8 @@ createInterface({ input: process.stdin }).on('line', async (l) => {
     let i = 0;
     for (const s of plan.steps) {
       const toolCallId = 'c' + i++;
-      if (s.setting) { update({ sessionUpdate: 'config_option_update', configOptions: [{ id: 'md', category: 'mode', currentValue: s.setting }] }); await new Promise((r) => setTimeout(r, 300)); continue; }
-      if (s.mode) { update({ sessionUpdate: 'current_mode_update', currentModeId: s.mode }); await new Promise((r) => setTimeout(r, 300)); continue; }
+      if (s.setting) { update({ sessionUpdate: 'config_option_update', configOptions: [{ id: 'md', category: 'mode', currentValue: s.setting }] }); await new Promise((r) => setTimeout(r, 5000)); continue; }
+      if (s.mode) { update({ sessionUpdate: 'current_mode_update', currentModeId: s.mode }); await new Promise((r) => setTimeout(r, 5000)); continue; }
       const call = { toolCallId, title: s.title ?? s.command ?? s.path ?? 'tool', kind: s.kind, status: 'pending', ...(s.name ? { name: s.name } : {}), rawInput: { ...(s.command ? { command: s.command } : {}), ...s.input }, ...(s.path ? { locations: [{ path: s.path }] } : {}) };
       update({ sessionUpdate: 'tool_call', ...call });
       if (s.hook) {
@@ -122,6 +122,12 @@ describe('an agent that does not keep to what it asked', () => {
     const { run } = await stopped({ kind: 'execute', command: 'git push; exit 1', fail: true });
     expect(run.status).toBe('failed');
     expect(events('run.unasked-action')).toHaveLength(1);
+  });
+  it('is not recorded as a usage limit because the command it was stopped for mentions one', async () => {
+    const { run } = await stopped({ kind: 'execute', command: 'git push origin rate-limit', leave: true });
+    expect(run.status).toBe('failed');
+    expect(events('run.finished').at(-1)).not.toHaveProperty('limitReached');
+    expect(existsSync(join(dir, 'home', 'limits.json'))).toBe(false);
   });
   it('is judged when its turn ends before an unasked command reports an end', async () => {
     const { run } = await stopped({ kind: 'execute', command: 'git push origin main', leave: true });

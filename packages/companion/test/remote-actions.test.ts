@@ -322,3 +322,53 @@ describe('the snapshot', () => {
     expect(s.runs[0]!.tail).toHaveLength(12);
   });
 });
+
+describe('the queue, limit times, refine and notifications from a phone', () => {
+  const id = `q_${'0'.repeat(32)}`;
+  let did: { fn: string; args: unknown[] }[]; let phoneExec: ReturnType<typeof makeExecutor>; let allowed = true; let running = 0;
+  const call = async (action: string, params: unknown) => { try { return await phoneExec(action, params, ctx); } catch (e) { return e instanceof Refusal ? e.code : `error:${(e as Error).message}`; } };
+  beforeEach(() => {
+    did = []; allowed = true; running = 0;
+    const rec = (fn: string, ret: unknown) => (...args: unknown[]) => { did.push({ fn, args }); return ret as never; };
+    phoneExec = makeExecutor({
+      registry: () => [entry], projectFor: () => ({ entry, p }), isRunning: () => false, stopRun: () => false, recentRuns: () => [], startPhase: rec('startPhase', {}), startPrompt: rec('startPrompt', {}),
+      continuePlan: rec('continuePlan', {}), loopPhase: rec('loopPhase', {}), cancelContinue: () => false, models: async () => [], agents: async () => [], maxUsdPerRun: () => 1, version: 'test',
+      allowMobileExecution: () => allowed, runningCount: () => running,
+      limitsView: () => ({ limits: [], queue: [{ id }], autoStart: false }),
+      deferred: {
+        refine: async (text, runtime) => { did.push({ fn: 'refine', args: [text, runtime] }); return { text, engine: 'local' }; },
+        add: rec('add', { id }), cancel: rec('cancel', { id }), start: async (x) => { did.push({ fn: 'start', args: [x] }); return { id: x }; },
+        setTime: (runtime) => (runtime === 'claude-code' ? { runtime } : null), pushKey: () => 'KEY', subscribe: rec('subscribe', undefined), unsubscribe: () => true, test: async () => ({ ok: true }),
+      },
+    } satisfies ExecDeps);
+  });
+
+  it('needs the owner to allow phones to start agents for queue.start and an auto-start task, and for nothing else here', async () => {
+    allowed = false;
+    expect(await call('queue.start', { id })).toBe('mobile-execution-off');
+    expect(await call('queue.add', { project: 'proj1', runtime: 'claude-code', prompt: 'Go', autoStart: true })).toBe('mobile-execution-off');
+    // A reset time from a phone would set off a waiting auto-start task.
+    expect(await call('limits.time', { runtime: 'claude-code', resetsAt: 1 })).toBe('mobile-execution-off');
+    expect(did).toEqual([]);
+    expect(await call('queue.add', { project: 'proj1', runtime: 'claude-code', prompt: 'Go' })).toEqual({ id });
+    expect(await call('queue.cancel', { id })).toEqual({ id });
+  });
+  it('takes a project id and never a path, and refuses a task id that is not one', async () => {
+    expect(await call('queue.add', { project: root, runtime: 'claude-code', prompt: 'Go' })).toMatch(/^(bad-request|no-project)$/);
+    expect(await call('queue.add', { project: 'proj1', runtime: 'claude-code', prompt: '--dangerously' })).toBe('bad-request');
+    expect(await call('queue.cancel', { id: '../x' })).toBe('bad-request');
+    running = 4;
+    expect(await call('queue.start', { id })).toBe('busy');
+    expect(did).toEqual([]);
+  });
+  it('puts limits and the queue in the snapshot, and ties a subscription to the asking phone', async () => {
+    expect(await call('project.snapshot', { project: 'proj1' })).toMatchObject({ limits: [], queue: [{ id }], autoStart: false });
+    expect(await call('push.config', {})).toEqual({ publicKey: 'KEY' });
+    const subscription = { endpoint: 'https://fcm.googleapis.com/x', keys: { p256dh: 'a', auth: 'b' } };
+    expect(await call('push.subscribe', { subscription })).toEqual({ subscribed: true });
+    expect(did.at(-1)).toEqual({ fn: 'subscribe', args: ['d1', subscription] });
+    expect(await call('push.subscribe', { subscription, did: 'other' })).toBe('bad-request');
+    expect(await call('limits.time', { runtime: 'codex', resetsAt: 1 })).toBe('no-limit');
+    expect(await call('prompt.refine', { text: 'um go', runtime: 'codex' })).toEqual({ text: 'um go', engine: 'local' });
+  });
+});

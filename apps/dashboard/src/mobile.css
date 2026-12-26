@@ -42,6 +42,18 @@
 .dictation-status.err { color: var(--bad); }
 .m-app .dictation-consent { padding: .75rem; }
 
+/* Folders: a path that wraps, and a tree with a 44px target on both the arrow and the name. */
+.m-name { min-width: 0; overflow-wrap: anywhere; }
+.m-crumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.m-crumbs button { min-height: 44px; min-width: 44px; max-width: 100%; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-2); background: var(--bg-2); color: var(--link); font: inherit; overflow-wrap: anywhere; cursor: pointer; }
+.m-crumbs button[aria-current] { color: var(--text); border-color: var(--border-strong); }
+.m-tree { list-style: none; margin: 0; padding: 0; }
+.m-tree-row { display: flex; align-items: stretch; border-bottom: 1px solid var(--border); }
+.m-twist, .m-folder { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; min-height: 48px; }
+.m-twist { flex: none; width: 44px; display: grid; place-items: center; color: var(--muted); }
+.m-folder { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 6px 4px; }
+.m-app .m-card pre.code { max-height: 180px; }
+
 @media (prefers-reduced-motion: no-preference) {
   .m-tabs button { transition: color var(--dur-1); }
   .m-tabs button::after { transition: transform var(--dur-3) var(--ease-out); }

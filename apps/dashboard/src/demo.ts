@@ -63,6 +63,7 @@ export function demoGet(path: string): unknown {
       { id: 'hermes', name: 'Hermes', version: null, installed: false, authenticated: null, hooksInstalled: false, coverage: coverage('real-host-scripted-model', 'closed', 'none'), liveStatus: 'Demo: not connected' },
     ];
     case '/api/runs': return [];
+    case '/api/limits': return { autoStart: false, push: { devices: 0 }, limits: [{ runtime: 'claude-code', hitAt: Date.now() - 600_000, resetsAt: Date.now() + 7_500_000, source: 'provider', notifiedAt: null }], queue: [{ id: 'q_demo', runtime: 'claude-code', projectId: 'demo', projectName: 'demo-project', prompt: 'Demo: write tests for the date parser', autoStart: false, source: 'desktop', createdAt: Date.now() - 300_000, state: 'waiting' }] };
     case '/api/agent-sessions': return { keepTranscripts: false, sessions: demoSessions };
     case '/api/remote/status': return { exists: false };
     case '/api/runtimes': return [{ id: 'claude-code', name: 'Claude Code', canStart: false, how: null, reason: 'This is the demo, so nothing can be started.' }];

@@ -1,6 +1,6 @@
 # Phone remote control
 
-The phone is a **remote control for projects that already exist on a computer you have authorized**. It is not a development environment: no terminal, no code editing, no new projects, no local model install, no arbitrary file access. The desktop web app, the CLI and the IDE extensions remain the full workspace.
+The phone is a **remote control for a computer you have authorized**. It is not a development environment: no terminal, no code editing, no local model install, no arbitrary file access. In the source, not in any download: under folders granted at the computer, a phone can also see folder names, create a folder and open it as a project (details). The desktop web app, the CLI and the IDE extensions remain the full workspace.
 
 ## How it works
 
@@ -28,11 +28,14 @@ Firebase carries sealed messages and presence. It has **no authority to execute 
 
 Read: projects, snapshots (progress, phases, activity tail, receipts, usage, suggestions), Markdown/text files that are not protected, diffs, handoffs, agents, models.
 Control (only for phones approved to control): start a run or a phase, stop a run, pause/resume/skip a phase, continue a bounded number of phases, loop a phase until its checks pass (max 5 rounds), run a phase's checks, create and accept handoffs, decline any approval, and approve **one file write for ten minutes**.
-Never from a phone: approve pushes, deployments, deletions, credentials, policy, team or goal changes, or approve the plan. These return `needs-desktop`.
+In the source, not in any download: queue a Claude Code or Codex task until a usage limit resets (with Auto-start on at the computer it can start once by itself, which needs "phone may start agents"), cancel a queued task or start it (starting needs the same setting), set a limit's reset time (same setting), and have a dictated prompt refined (a model is used only if "phone may start agents" is on). Any paired phone, look-only included, can turn on push notifications; they go through the browser's push service, not Firebase. Auto-start cannot be turned on from a phone.
+Also in the source only: any approved phone can list folder names under granted folders (never file names or contents), sealed like other messages; with "phone may start agents" on, a phone approved to control can create and open folders and start agents there. Granting or removing folders happens only at the computer. Not tried on a physical phone.
+
+Never from a phone: approve pushes, deployments, deletions, credentials, policy, team or goal changes, or approve the plan (one exception, in the source only: a goal can be set on a project that has none, and in a folder opened from a phone, a goal a phone set can be replaced). These return `needs-desktop`.
 
 ## Offline and stale
 
-The phone shows the last permitted snapshot with its age. When the computer has not been seen for three minutes it says so, says nothing is live, and disables every control. It does not queue commands.
+The phone shows the last permitted snapshot with its age. When the computer has not been seen for three minutes it says so, says nothing is live, and disables every control. A command is never held for an offline computer. In the source, not in any download: while the computer is online, a phone can queue a task on it to wait for a usage limit to reset.
 
 ## Abuse controls
 

@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { agentontrackHome } from '@agentontrack/core';
-import { createIdentity, exportIdentity, fingerprint, importIdentity, newId, open, OpenError, pairKey, seal, type Envelope, type Identity, type PublicIdentity, type StoredIdentity } from '@agentontrack/remote';
+import { createIdentity, exportIdentity, fingerprint, importIdentity, MAX_PLAINTEXT_BYTES, newId, open, OpenError, pairKey, seal, type Envelope, type Identity, type PublicIdentity, type StoredIdentity } from '@agentontrack/remote';
 
 /**
  * The desktop side of the phone link. It decides, from its own memory and not from anything Firestore says, whether a request may run:
@@ -11,8 +11,8 @@ import { createIdentity, exportIdentity, fingerprint, importIdentity, newId, ope
 export type Level = 'view' | 'control';
 
 /** The only things a phone can ask for. Anything else is refused by name, before any code looks at its parameters. */
-export const READ_ACTIONS = ['ping', 'projects.list', 'project.snapshot', 'files.list', 'file.read', 'diff.read', 'handoffs.list', 'models.list', 'agents.list', 'session.get', 'session.status'] as const;
-export const CONTROL_ACTIONS = ['run.start', 'run.stop', 'plan.state', 'plan.continue', 'plan.loop', 'plan.verify', 'handoff.create', 'handoff.accept', 'approval.decide', 'session.new'] as const;
+export const READ_ACTIONS = ['ping', 'projects.list', 'project.snapshot', 'files.list', 'file.read', 'diff.read', 'handoffs.list', 'models.list', 'agents.list', 'session.get', 'session.status', 'sessions.running', 'folders.roots', 'folders.list', /* notifications: about the asking phone only */ 'push.config', 'push.subscribe', 'push.unsubscribe', 'push.test'] as const;
+export const CONTROL_ACTIONS = ['run.start', 'run.stop', 'plan.state', 'plan.continue', 'plan.loop', 'plan.verify', 'handoff.create', 'handoff.accept', 'approval.decide', 'session.new', 'prompt.refine', 'queue.add', 'queue.cancel', 'queue.start', 'limits.time', 'folders.create', 'folders.open', 'goal.set'] as const;
 
 export interface TrustedDevice {
   did: string; name: string; pub: PublicIdentity; fingerprint: string;
@@ -72,6 +72,10 @@ export async function newRemoteFile(name: string): Promise<RemoteFile> {
   return { computerId: newId(9).replace(/[^A-Za-z0-9]/g, 'x'), name, identity: await exportIdentity(id), devices: [], cache: [], seen: {}, maxUsdPerRun: 1 };
 }
 
+/** Changes nothing and can take a minute (a model call), so the same phone's later requests, a stop above all, do not wait behind it. */
+const NOT_BLOCKING: ReadonlySet<string> = new Set(['prompt.refine']);
+type Handled = { answer: Envelope | null } | { later: Promise<Envelope | null> };
+
 export interface HostContext { did: string; device: TrustedDevice }
 export type Executor = (action: string, params: unknown, ctx: HostContext) => Promise<unknown>;
 export type Failure = { ok: false; code: string; message: string };
@@ -88,6 +92,8 @@ export class RemoteHost {
   private gate = new Map<string, Promise<unknown>>();
   /** When each approved phone's recent genuine requests happened, so a stuck or stolen phone cannot flood this computer or the free Firebase allowance. */
   private hits = new Map<string, number[]>();
+  /** Admitted and not yet answered (NOT_BLOCKING only): a second delivery waits for the same answer. */
+  private running = new Map<string, Promise<Envelope | null>>();
 
   constructor(private file: RemoteFile, private run: Executor, private persist: (f: RemoteFile) => void = (f) => saveRemote(f), private now: () => number = Date.now) {}
 
@@ -145,17 +151,18 @@ export class RemoteHost {
     const lane = this.gate.get(env.did) ?? Promise.resolve();
     const next = lane.then(() => this.process(env), () => this.process(env));
     this.gate.set(env.did, next.catch(() => undefined));
-    return next;
+    return next.then((h) => ('later' in h ? h.later : h.answer));
   }
 
   private fail(device: TrustedDevice, rid: string, code: string, message: string): Promise<Envelope> {
     return this.reply(device, rid, 'response', { ok: false, code, message } satisfies Failure);
   }
 
-  private async process(env: Envelope): Promise<Envelope | null> {
+  /** Who sent it, whether it is new, and how fast: always one at a time per phone. The action itself is waited for too, unless it is NOT_BLOCKING. */
+  private async process(env: Envelope): Promise<Handled> {
     const device = this.file.devices.find((d) => d.did === env.did);
     // A device that was never approved, or was revoked, gets no answer at all: nothing it sends is acted on or even confirmed received.
-    if (!device || device.revokedAt) return null;
+    if (!device || device.revokedAt) return { answer: null };
     const t = this.now();
     this.prune(t);
     const cached = this.file.cache.find((c) => c.did === device.did && c.rid === env.rid);
@@ -165,17 +172,20 @@ export class RemoteHost {
     } catch (e) {
       const reason = e instanceof OpenError ? e.reason : 'malformed';
       // A bad signature gets nothing back, as it may not be from the device. A real device with a stale clock or an old message is told why.
-      if (reason === 'bad-signature' || reason === 'wrong-recipient' || reason === 'malformed') return null;
-      return this.fail(device, env.rid, reason, reason === 'expired' ? 'This request expired before the computer saw it, so it was not run.' : 'This request could not be accepted.');
+      if (reason === 'bad-signature' || reason === 'wrong-recipient' || reason === 'malformed') return { answer: null };
+      return { answer: await this.fail(device, env.rid, reason, reason === 'expired' ? 'This request expired before the computer saw it, so it was not run.' : 'This request could not be accepted.') };
     }
     // The same request again: the same answer, and nothing is run twice.
-    if (cached) return cached.response;
-    if (this.file.seen[`${device.did}:${env.rid}`]) return this.fail(device, env.rid, 'replayed', 'This request was already handled, and its answer has aged out.');
-    if (env.ctr <= device.lastCtr) return this.fail(device, env.rid, 'replayed', 'This request is older than one already handled, so it was not run.');
+    if (cached) return { answer: cached.response };
+    const key = `${device.did}:${env.rid}`;
+    const pending = this.running.get(key);
+    if (pending) return { later: pending };
+    if (this.file.seen[key]) return { answer: await this.fail(device, env.rid, 'replayed', 'This request was already handled, and its answer has aged out.') };
+    if (env.ctr <= device.lastCtr) return { answer: await this.fail(device, env.rid, 'replayed', 'This request is older than one already handled, so it was not run.') };
     device.lastCtr = env.ctr;
-    this.file.seen[`${device.did}:${env.rid}`] = env.exp + 60_000;
+    this.file.seen[key] = env.exp + 60_000;
 
-    let out: Outcome;
+    let out: Outcome | null = null;
     const isRead = (READ_ACTIONS as readonly string[]).includes(String(plain.action));
     const isControl = (CONTROL_ACTIONS as readonly string[]).includes(String(plain.action));
     const bucket = `${device.did}:${(CONTROL_ACTIONS as readonly string[]).includes(String(plain.action)) ? 'control' : 'read'}`;
@@ -187,11 +197,30 @@ export class RemoteHost {
     else if (typeof plain.action !== 'string' || plain.action.length > 60) out = { ok: false, code: 'malformed', message: 'The request names no action.' };
     else if (!isRead && !isControl) out = { ok: false, code: 'unknown-action', message: 'A phone cannot ask for that.' };
     else if (isControl && device.level !== 'control') out = { ok: false, code: 'view-only', message: 'This phone was approved to look, not to control. Change that on the computer.' };
-    else {
-      try { out = { ok: true, result: await this.run(plain.action, plain.params, { did: device.did, device }) }; }
-      catch (e) { const err = e as { code?: string; message?: string }; out = { ok: false, code: typeof err.code === 'string' ? err.code.slice(0, 40) : 'refused', message: phoneSafeMessage(err.message) }; }
+    if (out) return { answer: await this.answer(device, env, out) };
+    const action = plain.action as string;
+    if (!NOT_BLOCKING.has(action)) return { answer: await this.answer(device, env, await this.perform(device, action, plain.params)) };
+    this.save(); // the counter and the id are on disk before the wait, as nothing else may save them in time
+    const later = this.perform(device, action, plain.params).then((result) => (this.file.devices.includes(device) && !device.revokedAt ? this.answer(device, env, result) : null));
+    this.running.set(key, later);
+    const done = () => { this.running.delete(key); };
+    void later.then(done, done);
+    return { later };
+  }
+
+  private async perform(device: TrustedDevice, action: string, params: unknown): Promise<Outcome> {
+    try { return { ok: true, result: await this.run(action, params, { did: device.did, device }) }; }
+    catch (e) { const err = e as { code?: string; message?: string }; return { ok: false, code: typeof err.code === 'string' ? err.code.slice(0, 40) : 'refused', message: phoneSafeMessage(err.message) }; }
+  }
+
+  private async answer(device: TrustedDevice, env: Envelope, out: Outcome): Promise<Envelope> {
+    // Too large to seal would mean no answer at all: it is trimmed, or else refused with the reason.
+    let body: Outcome = out;
+    if (out.ok && !fitsPhone(out)) {
+      const trimmed: Outcome = { ok: true, result: fitForPhone(out.result) };
+      body = fitsPhone(trimmed) ? trimmed : { ok: false, code: 'too-large', message: 'The answer is too large to send to a phone. Look at it on the computer.' };
     }
-    const response = await this.reply(device, env.rid, 'response', out);
+    const response = await this.reply(device, env.rid, 'response', body);
     this.file.cache.push({ did: device.did, rid: env.rid, response, exp: env.exp + 60_000 });
     if (this.file.cache.length > CACHE_KEEP) this.file.cache.splice(0, this.file.cache.length - CACHE_KEEP);
     this.save();
@@ -216,6 +245,29 @@ export function phoneSafeMessage(raw: unknown): string {
     .replace(/(?<![\w.<>:/-])\/(?:[\w.@~+-]+\/)+[^'"`<>|\n]*/g, '<path>')
     .replace(/\\\\[^'"`<>|\n]+/g, '<path>');
   return noPaths.length > 300 ? `${noPaths.slice(0, 300)}…` : noPaths;
+}
+
+/** Room is left under the protocol's limit for the time stamp added when a message is sealed. */
+export const fitsPhone = (body: unknown): boolean => Buffer.byteLength(JSON.stringify(body) ?? '') <= MAX_PLAINTEXT_BYTES - 2000;
+
+/** Shortens a project list or a snapshot until it can be sent, and says what was left out. Anything else is returned as it was. */
+export function fitForPhone(body: unknown): unknown {
+  if (fitsPhone(body) || !body || typeof body !== 'object' || Array.isArray(body)) return body;
+  const out: Record<string, unknown> = { ...(body as Record<string, unknown>) };
+  if (Array.isArray(out.items)) {
+    let items = out.items as unknown[];
+    const all = items.length;
+    while (items.length && !fitsPhone({ ...out, items, omitted: all })) items = items.slice(0, Math.floor(items.length / 2));
+    return { ...out, items, omitted: all - items.length };
+  }
+  if (!out.project) return body;
+  const trimmed: string[] = [];
+  for (const [key, empty] of [['suggestions', []], ['receipts', []], ['queue', []], ['runs', []], ['approvals', []], ['plan', null]] as const) {
+    if (fitsPhone({ ...out, trimmed })) break;
+    if (key in out) { out[key] = empty; trimmed.push(key); }
+  }
+  const short = { ...out, trimmed };
+  return fitsPhone(short) ? short : { project: { id: (out.project as { id?: unknown }).id }, error: 'This project is too large to show on a phone. Open it on the computer.' };
 }
 
 /** An error the executor throws to say why it refused, in words a person reads on their phone. */

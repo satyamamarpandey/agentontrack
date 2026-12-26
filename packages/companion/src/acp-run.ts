@@ -101,6 +101,17 @@ export class AcpRun {
     return false;
   }
 
+  /** Why this call leaves an isolated project. A command the agent does not show is left to its hook, which reads it; with no hook it is refused. */
+  private outside(c: AcpToolCall, m: AcpMapped): string[] {
+    if (isOwnTool(c)) return [];
+    const call = this.request(c, m, 'enforced');
+    const unshown = c.kind === 'execute' && !['command', 'cmd', 'commands', 'script'].some((k) => c.rawInput[k]);
+    if (unshown && this.d.gate === 'hooks') return [];
+    // Gemini CLI's title is the command itself (see map).
+    if (unshown && m.titleCommand && this.d.agent === 'gemini') call.rawInput.input = { command: c.title };
+    return this.d.p.outsideProject(call);
+  }
+
   /** Before an action: the agent asked, and waits for this answer. */
   private async adjudicate(c: AcpToolCall): Promise<'accept' | 'decline'> {
     const { p, say, gate } = this.d;
@@ -113,6 +124,9 @@ export class AcpRun {
       else if (t.effects.length && p.wouldDecide(this.request(c, { ...m, effects: t.effects, opaque: t.opaque }, 'enforced')).decision === 'deny') { say(`[declined] ${m.titleCommand.slice(0, 200)}: the policy does not allow it`); return 'decline'; }
     }
     const what = this.what(c, m);
+    // Before any shortcut: a read, or a hook's record of another call, must not let a call leave an isolated project.
+    const outside = this.outside(c, m);
+    if (outside.length) { p.preAction(this.request(c, m, 'enforced')); say(`[declined] ${what}: this project is isolated: ${outside.join('; ').slice(0, 200)}`); return 'decline'; }
     if (this.d.readOnly && !m.readOnly) { say(`[declined] ${what}: this run may only read`); return 'decline'; }
     if (m.readOnly && isOwnTool(c)) return 'accept';
     // The hook already decided exactly this action. Asking again would hold it twice. The record is not spent by the question: Hermes asks under one
@@ -143,7 +157,15 @@ export class AcpRun {
   private judgeUnasked(c: AcpToolCall): void {
     const { p, say, gate } = this.d;
     let m = this.map(c);
-    if (m.readOnly || !this.d.isRunning()) return;
+    if (!this.d.isRunning()) return;
+    let outside: string[];
+    try { outside = this.outside(c, m); } catch (err) { this.stopFor(c, m, `it could not be checked (${(err as Error).message.slice(0, 120)})`); return; }
+    if (outside.length) {
+      // With a hook, a call that did not complete was stopped by it.
+      if (!(gate === 'hooks' && c.status !== 'completed')) this.stopFor(c, m, `this project is isolated: ${outside.join('; ')}`);
+      return;
+    }
+    if (m.readOnly) return;
     // The hook saw the real command. The title is only used to find the hook's record of it.
     if (gate === 'hooks' && m.titleCommand) { const t = classifyCommand(m.titleCommand); const asTitled = { ...m, effects: t.effects, opaque: t.opaque }; if (this.hookRecord(asTitled, false, false)) m = asTitled; }
     try {

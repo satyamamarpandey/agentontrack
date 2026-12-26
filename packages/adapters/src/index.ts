@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { classifyCommand, type Coverage, type Effect, type Project } from '@agentontrack/core';
+import { classifyCommand, isIsolated, type Coverage, type Effect, type Project } from '@agentontrack/core';
 import * as z from 'zod/v4';
 
 export type RuntimeId = 'claude-code' | 'codex' | 'hermes';
@@ -347,6 +347,30 @@ function configPath(runtime: 'claude-code' | 'codex', root: string): string {
   return runtime === 'claude-code' ? join(root, '.claude', 'settings.local.json') : join(root, '.codex', 'hooks.json');
 }
 
+const claudeMatcher = (root: string) => (isIsolated(root) ? '.*' : '^(?!(Read|Grep|Glob|LS|TodoWrite)$).*');
+
+/** Whether Claude Code's installed hook sees what it has to: in an isolated project, the read tools as well. */
+function matcherFits(root: string): boolean {
+  if (!isIsolated(root)) return true;
+  try {
+    return (JSON.parse(readFileSync(configPath('claude-code', root), 'utf8')).hooks?.PreToolUse ?? []).some((g: any) => g.matcher === '.*' && (g.hooks ?? []).some(isOurs));
+  } catch { return false; }
+}
+
+/**
+ * Call after a project is marked isolated, or the mark is removed: sets the matcher of an already installed Claude Code hook to match.
+ * Only AgentOnTrack's own group is changed. Returns true when the file was rewritten.
+ */
+export function refreshIsolationHooks(root: string): boolean {
+  const path = configPath('claude-code', root);
+  if (!existsSync(path)) return false;
+  const cfg = JSON.parse(readFileSync(path, 'utf8'));
+  let changed = false;
+  for (const g of cfg.hooks?.PreToolUse ?? []) if ((g.hooks ?? []).some(isOurs) && g.matcher !== claudeMatcher(root)) { g.matcher = claudeMatcher(root); changed = true; }
+  if (changed) writeFileSync(path, `${JSON.stringify(cfg, null, 2)}\n`);
+  return changed;
+}
+
 const isOurs = (h: any) => typeof h?.command === 'string' && HOOK_COMMAND.test(h.command);
 
 /*
@@ -397,7 +421,8 @@ export function installHooks(runtime: 'claude-code' | 'codex', root: string, cli
     if (runtime === 'claude-code') hook.onFailure = 'block';
     const group: Record<string, unknown> = { hooks: [hook] };
     // Dedicated read tools have no effects to gate, so they start no process. Anything unknown still reaches the gate.
-    if (event === 'PreToolUse') group.matcher = runtime === 'claude-code' ? '^(?!(Read|Grep|Glob|LS|TodoWrite)$).*' : '*';
+    // An isolated project is the exception: a read can leave the folder, so every tool reaches the gate.
+    if (event === 'PreToolUse') group.matcher = runtime === 'claude-code' ? claudeMatcher(root) : '*';
     // Read-only tools skip observation anyway, so not starting a process for them saves a hook per read.
     if (event === 'PostToolUse' || event === 'PostToolUseFailure') group.matcher = runtime === 'claude-code' ? 'Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|mcp__.*' : '*';
     cfg.hooks[event] = [...groups, group];
@@ -449,6 +474,7 @@ export function hookSelfTest(runtime: 'claude-code' | 'codex', root: string): Ho
   const t = trustedHookCommand(runtime, root);
   if (!t.present) return { ok: false, detail: 'The hook file has no AgentOnTrack PreToolUse hook', fix };
   if (!t.command) return { ok: false, detail: `${UNTRUSTED}. Connect the agent again to replace it.`, fix };
+  if (runtime === 'claude-code' && !matcherFits(root)) return { ok: false, detail: 'This project is isolated, and its hook does not see the read tools', fix };
   const command = t.command;
   const input = JSON.stringify({ session_id: 'agentontrack-selftest', cwd: root, hook_event_name: 'PreToolUse', tool_name: runtime === 'codex' ? 'shell' : 'Bash', tool_input: { command: 'agentontrack approve selftest' } });
   // NoDefaultCurrentDirectoryInExePath: on Windows, a program of the same name placed in the project folder must not be found before the real one.
@@ -478,7 +504,7 @@ export function hooksInstalled(runtime: 'claude-code' | 'codex', root: string): 
   try {
     const cfg = JSON.parse(readFileSync(path, 'utf8'));
     // A hook that only looks like ours is not a connection: the agent would run under a gate nobody checked.
-    return EVENTS[runtime].every((e) => (cfg.hooks?.[e] ?? []).some((g: any) => (g.hooks ?? []).some(isOurs))) && trustedHookCommand(runtime, root).command !== null;
+    return EVENTS[runtime].every((e) => (cfg.hooks?.[e] ?? []).some((g: any) => (g.hooks ?? []).some(isOurs))) && trustedHookCommand(runtime, root).command !== null && (runtime !== 'claude-code' || matcherFits(root));
   } catch { return false; }
 }
 
@@ -567,6 +593,8 @@ export function mirrorHooksToWorktree(mainRoot: string, wtPath: string): HookSel
   const dst = join(wtPath, WORKTREE_HOOK_FILE);
   let cur: any = {};
   try { if (existsSync(dst)) cur = JSON.parse(readFileSync(dst, 'utf8')); } catch { cur = {}; }
+  // The main file may predate the isolation mark.
+  if (isIsolated(mainRoot)) for (const grp of (hooks.PreToolUse ?? []) as any[]) if ((grp.hooks ?? []).some(isOurs)) grp.matcher = '.*';
   cur.hooks = hooks;
   mkdirSync(dirname(dst), { recursive: true });
   writeFileSync(dst, `${JSON.stringify(cur, null, 2)}\n`);

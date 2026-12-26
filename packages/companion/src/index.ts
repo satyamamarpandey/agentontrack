@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { basename, dirname, extname, relative, sep, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACP_AGENTS, agentName, dropKeyVars, isAcpAgent, isOwnAgent, isStartable, checkCodexTools, codexToolsRefusal, type CodexToolsCheck, launchCommand, failoverOptions, runtimeFacts, coverageFor, PROVIDERS, providerInstalled, hooksInstalled, hookSelfTest, agentEnv, killTree, apiKeyVarsPresent, classifyClaudeMethod, classifyCodexStatus, mayStartUnder, adoptHookTrust, creditGuard, classifyModelBilling, type AuthMode, buildCodexExecArgs, mirrorHooksToWorktree, CodexAppServer, mapCodexTool, parseCodexLine, LineSplitter, codexUsageRecord, installHooks, probeLocalModel, uninstallHooks, discoverModels, describeAgents, type InitReport, type Seen } from '@agentontrack/adapters';
+import { ACP_AGENTS, agentName, dropKeyVars, isAcpAgent, isOwnAgent, isStartable, checkCodexTools, codexToolsRefusal, type CodexToolsCheck, launchCommand, failoverOptions, runtimeFacts, coverageFor, PROVIDERS, providerInstalled, hooksInstalled, hookSelfTest, agentEnv, killTree, apiKeyVarsPresent, classifyClaudeMethod, classifyCodexStatus, mayStartUnder, adoptHookTrust, creditGuard, classifyModelBilling, type AuthMode, buildCodexExecArgs, mirrorHooksToWorktree, CodexAppServer, mapCodexTool, parseCodexLine, LineSplitter, codexUsageRecord, installHooks, refreshIsolationHooks, probeLocalModel, uninstallHooks, discoverModels, describeAgents, type InitReport, type Seen } from '@agentontrack/adapters';
 import { newPipeline, parsePipeline, authorizeStage, startStage, finishStage, PipelineError, PIPELINE_STAGES, CLAUDE_ROLE_SUGGESTIONS, unattendedChainAllowed, summary as pipelineSummary, type Pipeline } from '@agentontrack/core';
 import { cleanRelative } from '@agentontrack/core';
 import { isProviderSessionId, newSessionId, projectSessions, searchSessions, type SessionView } from '@agentontrack/core';
@@ -14,13 +14,19 @@ import { planFacts as planFactsOf, planView as planViewOf } from './plan-view.js
 import { makeExecutor, snapshotOf, stillTheSameFolder } from './remote-actions.js';
 import { terminate, type Killable } from './terminate.js';
 import { AcpRun } from './acp-run.js';
-import { addOwnAgent, askOnlyNotice, loadOwnAgents, removeOwnAgent, connectHooks, gateKind, gateNow, gateSelfTest, hermesStep, probeEnv, programOf, setAskConnected, stateServer } from './agent-gate.js';
+import { addOwnAgent, askConnected, askOnlyNotice, loadOwnAgents, removeOwnAgent, connectHooks, gateKind, gateNow, gateSelfTest, hermesStep, probeEnv, programOf, setAskConnected, stateServer } from './agent-gate.js';
 import { IdempotencyStore } from './idempotency.js';
-import { loadRemote, newRemoteFile, Refusal, revokeInFile, saveRemote, unlinkFile, type RemoteFile } from './remote-host.js';
-import { RemoteService } from './remote-service.js';
+import { isReset, isUsageLimitText, LimitStore, parseClaudeRateLimit, parseCodexRateLimits, parseResetFromText, queueReset, validReset, type ClaudeRateLimit, type CodexRateLimits } from './limits.js';
+import { PushService, PushUnavailable } from './push.js';
+import { QueueRefused, QueueUnavailable, TaskQueue, type QueuedTask, type QueueEvent, type QueueInput, type QueueSource } from './queue.js';
+import { createRefiner, REFINE_TEXT_LIMIT } from './refine.js';
+import { loadRemote, newRemoteFile, phoneSafeMessage, Refusal, revokeInFile, saveRemote, unlinkFile, type RemoteFile } from './remote-host.js';
+import { keepTrying, mostRecent, RemoteService } from './remote-service.js';
+import { addRoot, createFolder, DEFAULT_MAX_RUNS, FolderError, listFolders, loadAccess, markPhoneOpened, phoneOpened, removeRoot, resolveForOpen, rootLabels, setMaxRuns, underAccessRoot } from './folders.js';
+import type { Transport } from './remote-transport.js';
 import { fingerprint as fingerprintOf } from '@agentontrack/remote';
 import { FirestoreTransport, type Emulators, type FirebaseConfig } from './remote-transport.js';
-import { loadEnvFile, findEnvFile, askRecord, saveAttachment, findAttachment, attachmentNote, attachmentDir, AttachmentError, MAX_ATTACHMENT_BYTES, renderHandoffMarkdown, checkSlashCommand, CommandRefused, orchestrate, acceptHandoff2, buildHandoff, listHandoffs, loadHandoff, planWorkflow, checkSpec, decompose, phasePrompt, PhasePlanSchema, planSha, startBlock, saveHandoff, validateHandoff, hashText, listDir, WorkspaceError, updateRegistered, approvalView, agentontrackHome, computeAnalytics, isPendingLive, loadRegistry, Project, registerProject, saveRegistry, stateDirFor, type Registered } from '@agentontrack/core';
+import { loadEnvFile, findEnvFile, askRecord, saveAttachment, findAttachment, attachmentNote, attachmentDir, AttachmentError, MAX_ATTACHMENT_BYTES, renderHandoffMarkdown, checkSlashCommand, CommandRefused, orchestrate, acceptHandoff2, buildHandoff, listHandoffs, loadHandoff, planWorkflow, checkSpec, decompose, phasePrompt, PhasePlanSchema, planSha, startBlock, saveHandoff, validateHandoff, hashText, listDir, WorkspaceError, updateRegistered, approvalView, agentontrackHome, computeAnalytics, isPendingLive, loadRegistry, Project, projectOverlap, registerProject, setProjectIsolated, saveRegistry, stateDirFor, type Registered } from '@agentontrack/core';
 import * as z from 'zod/v4';
 
 const SESSION_TTL_MS = 8 * 3_600_000;
@@ -34,6 +40,7 @@ const MAX_PAIR_FAILURES = 5;
 const MAX_BODY = 256 * 1024;
 const MAX_FEEDBACK_FILE = 1024 * 1024;
 const COOKIE = 'bl_session';
+export * from './folders.js';
 const here = dirname(fileURLToPath(import.meta.url));
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' };
@@ -66,13 +73,17 @@ export interface CompanionOptions {
   /** Exact origins allowed to call the API. Empty by default. They still need a pairing code. */
   allowedOrigins?: string[];
   /** For tests: where the Firebase emulators are, and how often snapshots go out. A real build leaves both unset. */
-  remote?: { emulators?: Emulators; snapshotEveryMs?: number; heartbeatEveryMs?: number };
+  remote?: { emulators?: Emulators; snapshotEveryMs?: number; heartbeatEveryMs?: number; /** Test-only: the channel, in place of Firestore, and the first wait before trying again. */ transport?: () => Transport; retryMs?: number };
   /** Hook command for this install. Without it, the dev build's own path is used. */
   selfCommand?: string;
   /** Test-only: the sign-in kind this runtime would use. Production reads it from the agent's own status command (never from credentials). */
   detectedAuthMode?: (runtime: string) => AuthMode;
   /** Test-only: how many milliseconds one minute of a run's time limit lasts (60000 in production). */
   minuteMsForTests?: number;
+  /** Test-only: how often limit records and the queue are looked at (30000 in production), the wall clock they are judged by, and what sends a push. */
+  limitTickMsForTests?: number;
+  nowForTests?: () => number;
+  pushFetchForTests?: typeof fetch;
   /** Shows a code to the person at the terminal. A session from an outside origin changes nothing without one. */
   onTerminalChallenge?: (code: string, action: string) => void;
 }
@@ -86,11 +97,13 @@ export interface Companion {
 }
 
 interface Session { tokenHash: string; csrf: string; createdAt: number; expiresAt: number; userAgent: string; origin?: string; surface?: 'editor'; terminalFailures?: number; fileGrant?: { project: string; until: number } }
-interface Run { limitReached?: boolean; id: string; project: string; child: { kill: () => unknown; pid?: number | undefined; /** Ends it at once, where kill() asks first. Used at shutdown. */ end?: () => void }; started: number; events: string[]; status: string; runtime?: string; sessionId?: string; linkedProvider?: string }
+interface Run { limitReached?: boolean; /** The agent's own words about that limit, and what Claude's rate_limit_event last said. Kept in memory only. */ limitText?: string; rateLimit?: ClaudeRateLimit; id: string; project: string; child: { kill: () => unknown; pid?: number | undefined; /** Ends it at once, where kill() asks first. Used at shutdown. */ end?: () => void }; started: number; events: string[]; status: string; runtime?: string; sessionId?: string; linkedProvider?: string }
 
 /** Ends an agent and the programs it started. A bare kill() leaves those running. */
-/** At most this many agent processes run at once across every way of starting one (dashboard, sessions, phone, plan phases, cross-review). */
-export const MAX_CONCURRENT_RUNS = 4;
+/** How many agent processes may run at once, across every way of starting one, until a person changes it at the computer (access.json, 1 to 10). */
+export const MAX_CONCURRENT_RUNS = DEFAULT_MAX_RUNS;
+/** Said where a folder is opened: what isolation is not. */
+const ISOLATION_NOTICE = 'This blocks the ordinary ways an agent reaches outside this folder. It is not a sandbox: a determined agent or a script it runs can still get round it, and an agent that only asks before acting can read without asking.';
 /** The in-memory lines kept per run; older lines are dropped. The project record is separate. */
 export const MAX_RUN_EVENT_LINES = 2000;
 /** The first line once older lines have been dropped, so a reader knows the output is not complete. */
@@ -109,8 +122,7 @@ class RunLines extends Array<string> {
 }
 export const newRunLines = (): string[] => new RunLines();
 /** What the person sees when an agent cannot start or fails: a plain sentence, with no folder paths or token-like strings from the program's own output. */
-/** A provider saying a usage, rate or quota limit was reached. Matched on the agent's own error text. */
-export const isUsageLimitText = (raw: string): boolean => /usage limit|rate[ -]?limit|limit (?:has been )?reached|reached (?:your|the|its) (?:\w+ )?limit|try again (?:at|in|after)|\b429\b|quota|too many requests/i.test(raw);
+export { isUsageLimitText };
 export const usageLimitMessage = (agent: string): string => `${agentName(agent)} says its usage limit was reached. Your session and context are kept: resume it later, or start the same task with another connected agent.`;
 export function agentFailureText(agent: string, raw: string): string {
   const name = agentName(agent);
@@ -120,6 +132,12 @@ export function agentFailureText(agent: string, raw: string): string {
   return raw.replace(/\s+/g, ' ').replace(/[A-Za-z]:[\\/][^\s'"]*|(?:\/[\w.@-]+){2,}/g, '[path]').replace(/[A-Za-z0-9_-]{24,}/g, '[redacted]').trim().slice(0, 200);
 }
 const DRAFT_PER_MINUTE = 20;
+const LIMIT_TICK_MS = 30_000;
+/** How long before Codex is asked again after it said ordinary use is still not allowed and named no new time. */
+const CODEX_RECHECK_MS = 5 * 60_000;
+const PHONE_LOCAL_REFINE = 'Tidied on your computer without a model: starting agents from a phone is off on that computer.';
+/** Marks the run when the text is a provider saying its limit was reached. */
+const sawLimit = (run: Run, text: string): void => { if (isUsageLimitText(text)) { run.limitReached = true; run.limitText = `${run.limitText ?? ''}\n${text}`.slice(-1200); } };
 const MAX_DRAFT_BYTES = 100 * 1024;
 const UNATTENDED_OFF = 'Unattended runs are off, so more than one phase or round in a row is refused: no person would be acting between the runs. Turn them on in Settings, under Unattended runs (it needs the terminal code and gives a limited, expiring grant for this project), or run one phase at a time.';
 const CHAIN_AUTH_REFUSAL = 'Chained runs (several phases or rounds in a row with nobody acting between them) are refused for this agent: it would use a subscription sign-in or a sign-in AgentOnTrack cannot identify, and provider permission for unattended subscription automation is unresolved. They are allowed only when the agent is signed in with your own API key and paid API mode is on for this companion. Use your own API key in paid API mode, or start each phase yourself.';
@@ -140,7 +158,7 @@ const settingsPath = () => join(agentontrackHome(), 'settings.json');
 export interface UnattendedGrant { projectId: string; maxRuns: number; remainingRuns: number; maxPhasesPerSequence: number; maxRounds: number; expiresAt: string; createdAt: string }
 export const GRANT_DEFAULT_HOURS = 4;
 export const GRANT_MAX_HOURS = 24;
-export const DEFAULT_SETTINGS = { telemetry: false, diagnostics: false, keepTranscripts: false, unattendedGrant: null as UnattendedGrant | null, allowMobileExecution: false, theme: 'dark', environment: { show: true, userGridGCo2PerKwh: null as number | null } };
+export const DEFAULT_SETTINGS = { telemetry: false, diagnostics: false, keepTranscripts: false, unattendedGrant: null as UnattendedGrant | null, allowMobileExecution: false, autoStart: false, theme: 'dark', environment: { show: true, userGridGCo2PerKwh: null as number | null } };
 type Settings = typeof DEFAULT_SETTINGS;
 const loadSettings = (): Settings => { try { return { ...DEFAULT_SETTINGS, ...JSON.parse(readFileSync(settingsPath(), 'utf8')) }; } catch { return structuredClone(DEFAULT_SETTINGS); } };
 const saveSettings = (s: Settings) => { mkdirSync(dirname(settingsPath()), { recursive: true }); writeFileSync(settingsPath(), JSON.stringify(s, null, 2)); };
@@ -400,8 +418,11 @@ export async function startCompanion(opts: CompanionOptions = {}): Promise<Compa
   /** Set when close() begins. A request still in flight must not open a project (and its database) after the projects were closed: that handle would outlive the companion and lock the folder. */
   let closing = false;
 
-  const register = registerProject;
-  if (opts.root) register(opts.root);
+  // A folder that overlaps a project is refused with the reason.
+  const register = (root: string) => { try { return registerProject(root); } catch (err) { const o = projectOverlap(root); throw new HttpError(409, `${(err as Error).message}${o ? `. To take that project off the list (its files stay), run at this computer: agentontrack project remove ${o.project.id}` : ''}`); } };
+  // At start the dashboard still comes up: the folder it was started in is just not added.
+  if (opts.root) { try { register(opts.root); } catch { /* overlaps a registered project */ } }
+  const maxRuns = () => loadAccess().maxRuns;
 
   /** The hook command this companion writes when the person presses Connect. */
   const ownHookCommand = () => opts.selfCommand ?? `"${process.execPath.replace(/\\/g, '/')}" "${resolve(here, '..', '..', 'cli', 'dist', 'index.js').replace(/\\/g, '/')}"`;
@@ -460,7 +481,13 @@ export async function startCompanion(opts: CompanionOptions = {}): Promise<Compa
    *   mobile-originated:                     phone run.start, session.new, plan.continue, plan.loop need the separate allowMobileExecution setting
    *                                          (terminal-code proof), then their own route's rules above.
    *   automatic retry inside one run:        the Codex failed-command recovery turn (see startCodexAppServerRun) is one bounded extra turn of the SAME run,
-   *                                          not a new run, so it needs no grant. Nothing else retries by itself.
+   *                                          not a new run, so it needs no grant.
+   *   queued task, a person's tap (allowed): POST /api/queue/:id/start and the phone's queue.start: exactly one run of what was queued.
+   *   queued task at a limit reset:          the 30 s limit check, only for a task queued with autoStart while the Auto-start setting is on (off by
+   *                                          default; turning it on needs a person's confirmation code; no phone can). ONE run per thing the person queued,
+   *                                          source 'deferred', through startRun; a phone's task also needs allowMobileExecution. It needs no grant and
+   *                                          works with a subscription sign-in (owner decision 2026-12-25; neither provider has confirmed this is allowed).
+   *   Nothing else retries by itself: a queued task is used up before it starts and the program never queues it again, also when it hits a limit again.
    *
    * TRUST BOUNDARY of POST /api/plan/phases/start: it starts exactly one run per request. Separate manually authorized requests from a paired session are
    * indistinguishable from a person clicking Start each time, so a client that sends N requests is not a chain this companion can see or refuse; the
@@ -687,7 +714,7 @@ export async function startCompanion(opts: CompanionOptions = {}): Promise<Compa
     if (o.builder === o.reviewer) throw new HttpError(409, 'Pick two different agents. A review by the author is a weaker check.');
     if (continuing.has(entry.id)) throw new HttpError(409, 'A sequence is already running for this project. Stop it first.');
     // The reviewer starts after the builder has finished, so one free slot is what the click needs now.
-    if (runningCount() >= MAX_CONCURRENT_RUNS) throw new HttpError(409, `The computer is busy: ${MAX_CONCURRENT_RUNS} agents are already running. Wait for one to finish or stop one, then try again.`);
+    if (runningCount() >= maxRuns()) throw new HttpError(409, `The computer is busy: ${maxRuns()} agents are already running. Wait for one to finish or stop one, then try again.`);
     for (const id of [o.builder, o.reviewer]) if (!runtimeList(entry.root, !!opts.claudeCommand, !!opts.codexCommand).find((r) => r.id === id)?.canStart) throw new HttpError(409, `${id} cannot be started in this project. Connect it first.`);
     // Both agents are proven startable before the first one runs, so work is never built and then left without a reviewer.
     if ([o.builder, o.reviewer].includes('codex')) { const st = hookSelfTest('codex', entry.root); if (!st.ok) throw new HttpError(409, `Codex was not started: ${st.detail}. ${st.fix ?? ''}`.trim()); }
@@ -772,6 +799,189 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     return { started: true, runId: r.id, handoffId, note: `${o.reviewer} is reviewing run ${o.runId} from a handoff that carries no approvals. This is one run; nothing follows it.` };
   };
 
+  /* ---------- Usage limits, the queue, notifications and refine (docs/product/VOICE_LIMITS_AUTOSTART.md) ---------- */
+  const clock = opts.nowForTests ?? Date.now;
+  const dataDir = agentontrackHome();
+  const limits = new LimitStore(dataDir);
+  const pushFile = join(dataDir, 'push.json');
+  const push = new PushService({ path: pushFile, now: clock, ...(opts.pushFetchForTests ? { fetch: opts.pushFetchForTests } : {}) });
+  /** Counting does not create the keys file: that happens when a phone first asks for the key. */
+  const pushDevices = (): number => { try { return existsSync(pushFile) ? push.devices().length : 0; } catch { return 0; } };
+  const autoStartOn = () => loadSettings().autoStart === true;
+  const phoneMayStart = () => loadSettings().allowMobileExecution === true;
+
+  /** Codex's own account of its limits. It starts no thread; the process is ended with the answer, or by close(). */
+  const limitReaders = new Set<CodexAppServer>();
+  const readCodexLimits = async (): Promise<CodexRateLimits | null> => {
+    if (closing) return null;
+    const server = new CodexAppServer({ command: opts.codexCommand ?? ['codex'], cwd: tmpdir(), env: { ...agentEnv(process.env, paidApi), ...envCfg.keysFor('codex') }, rpcTimeoutMs: 10_000, onApproval: async () => 'decline', onEvent: () => {} });
+    limitReaders.add(server);
+    try { return parseCodexRateLimits(await server.readRateLimits(), clock()); } catch { return null; } finally { limitReaders.delete(server); }
+  };
+  /** Called once as each run ends: a limit that was hit is recorded, and a later run that succeeds clears the record. */
+  const noteLimit = (run: Run, runtime: string): void => {
+    try {
+      const now = clock();
+      if (run.limitReached) {
+        const said = validReset(run.rateLimit?.resetsAt, now);
+        const read = said === null ? parseResetFromText(run.limitText ?? '', now) : null;
+        limits.hit(runtime, said !== null ? { resetsAt: said, source: 'provider' } : read !== null ? { resetsAt: read, source: 'message' } : null, now);
+        if (runtime === 'codex') void readCodexLimits().then((r) => { if (!closing && r && r.resetsAt !== null) limits.setReset('codex', r.resetsAt, 'provider', clock()); }).catch(() => undefined);
+      } else if (run.status === 'finished') {
+        const record = limits.get(runtime);
+        // "Later": a run that was already going when the limit was hit does not clear it.
+        if (record && run.started + (now - Date.now()) >= record.hitAt) {
+          limits.clear(runtime);
+          // No reset will come for what was waiting on this record.
+          void queue.release(runtime).then((events) => (events.length ? notifyPhones(`${agentName(runtime)}: the usage limit is over.${queuedOutcome(events)}`) : undefined)).catch(() => undefined);
+        }
+      }
+    } catch { /* a record that cannot be written changes nothing about the run */ }
+  };
+
+  const entryAt = (root: string): Registered => {
+    const r = loadRegistry().find((x) => x.root === root);
+    if (!r) throw new HttpError(404, 'The project of this task is no longer registered.');
+    return r;
+  };
+  const queue = new TaskQueue({
+    home: dataDir, now: clock, autoStartOn, phoneMayStart,
+    // The one way a queued task becomes a run: startRun, as a click does.
+    start: (task, by) => {
+      if (closing) throw new HttpError(503, 'AgentOnTrack is shutting down.');
+      const { entry, p } = projectFor(entryAt(task.project).id);
+      const model = task.sessionId ? sessionViews(p).find((v) => v.id === task.sessionId)?.model : null;
+      const phone = task.source === 'phone' || by === 'phone';
+      const start = () => ({ runId: startRun(entry, p, RunInput.parse({ runtime: task.runtime, prompt: task.prompt, policy: task.policy, ...(task.sessionId ? { sessionId: task.sessionId } : {}), ...(model ? { model } : {}), ...(phone ? { maxBudgetUsd: Math.min(remoteFileNow()?.maxUsdPerRun ?? 1, 5) } : {}) }), { source: 'deferred' }).id });
+      return phone ? withPhoneTask(entry, p, task.prompt, start) : start();
+    },
+    approvalPending: (task) => holdsApproval(projectFor(entryAt(task.project).id).p),
+    runCapFull: () => runningCount() >= maxRuns(),
+    sessionBusy: (task) => sessionBusy(task),
+    projectAway: (task) => { const r = loadRegistry().find((x) => x.root === task.project); return !r ? 'the project is no longer in the list' : r.archived ? 'the project is archived' : null; },
+    recordAdded: (root, added) => { projectFor(entryAt(root).id).p.store.append({ type: 'queue.added', actor: { kind: 'human' }, payload: { ...added } }); },
+    readAdded: (root, id) => (projectFor(entryAt(root).id).p.store.byType(['queue.added']).find((e) => e.payload?.id === id)?.payload as never) ?? null,
+    notify: () => { /* the check sends one message per agent from the outcomes it returns */ },
+  });
+  const sessionBusy = (task: QueuedTask): boolean => !!task.sessionId && sessionViews(projectFor(entryAt(task.project).id).p).find((v) => v.id === task.sessionId)?.status === 'running';
+  const queueList = (): QueuedTask[] => { try { return queue.list(); } catch { return []; } };
+  const addQueued = (entry: Registered, p: Project, o: Omit<QueueInput, 'project' | 'source'>, source: QueueSource): QueuedTask => {
+    RunInput.parse({ runtime: o.runtime, prompt: o.prompt, policy: o.policy, ...(o.sessionId ? { sessionId: o.sessionId } : {}) });
+    if (o.sessionId) {
+      const sv = sessionViews(p).find((v) => v.id === o.sessionId);
+      if (!sv) throw new HttpError(404, 'No such session in this project.');
+      if (sv.runtime !== o.runtime) throw new HttpError(409, `That session is ${sv.runtime}, so it cannot continue with ${o.runtime}.`);
+    }
+    // A reset already announced is over: its record must not expire or start a task queued after it, which waits for the next hit.
+    const record = limits.get(o.runtime);
+    const task = queue.add({ ...o, project: entry.root, source });
+    if (record && record.notifiedAt !== null && isReset(record, clock())) limits.clear(o.runtime);
+    return task;
+  };
+  /** False only until the first answer about Codex's tools arrives; asking starts the check. */
+  const codexToolsKnown = (): boolean => codexToolsState(!!opts.codexCommand).ok || codexToolsCache !== null;
+  /** A person's tap. What would only fail for a moment is refused here, BEFORE the task is used up. */
+  const startQueued = async (id: string, by: QueueSource): Promise<QueuedTask> => {
+    const task = queue.list().find((t) => t.id === id);
+    if (task && (task.state === 'waiting' || task.state === 'ready')) {
+      if (task.runtime === 'codex' && !codexToolsKnown()) throw new HttpError(409, 'Checking which tools Codex can use without asking. Try again in a few seconds.');
+      if (sessionBusy(task)) throw new HttpError(409, 'That session still has a run going. The task is still queued.');
+    }
+    return queue.start(id, by);
+  };
+  /** Taking access away: what phones queued is cancelled when a phone loses control. A task does not say which phone queued it, so all of theirs are. */
+  const cancelPhoneTasks = (): void => { for (const t of queueList()) if (t.source === 'phone' && (t.state === 'waiting' || t.state === 'ready')) { try { queue.cancel(t.id); } catch { /* already used */ } } };
+  const dropPhone = (did: string): void => {
+    try { if (existsSync(pushFile)) push.unsubscribe(did); } catch { /* unreadable: subscriptions are checked against the trusted phones again before anything is sent */ }
+    cancelPhoneTasks();
+  };
+
+  /** Only to phones that are trusted now. The text names the agent and nothing about a project. */
+  const notifyPhones = async (body: string): Promise<void> => {
+    try {
+      const file = remoteFileNow();
+      if (!file || !existsSync(pushFile)) return;
+      push.retain(file.devices.filter((d) => !d.revokedAt).map((d) => d.did));
+      await push.notifyAll({ title: 'AgentOnTrack', body });
+    } catch { /* a lost notification changes nothing */ }
+  };
+  const queuedOutcome = (events: QueueEvent[]): string => {
+    const has = (k: QueueEvent['kind']) => events.some((e) => e.kind === k);
+    return has('started') ? ' A queued task started.' : has('ready') ? ' A queued task is waiting for you to start it.' : has('failed') ? ' A queued task could not be started.' : has('expired') ? ' A queued task was not started: the reset was too long ago.' : '';
+  };
+  let codexAskAgainAt = 0;
+  const checkLimits = async (): Promise<void> => {
+    const resets: Record<string, { resetsAt: number | null }> = {};
+    const fresh = new Set<string>();
+    for (const seen of limits.all()) {
+      if (!isReset(seen, clock())) continue;
+      // A Codex run started before the first answer about its tools would be refused, and the task used up.
+      if (seen.runtime === 'codex' && queueList().some((t) => t.runtime === 'codex' && t.state === 'waiting') && !codexToolsKnown()) continue;
+      if (seen.notifiedAt === null) {
+        if (seen.runtime === 'codex') {
+          if (clock() < codexAskAgainAt) continue;
+          const r = await readCodexLimits();
+          if (closing) return;
+          if (r?.ordinaryUsageAllowed === false) {
+            limits.refused('codex', clock());
+            if (r.resetsAt === null || !limits.setReset('codex', r.resetsAt, 'provider', clock())) codexAskAgainAt = clock() + CODEX_RECHECK_MS;
+            continue;
+          }
+        }
+        const cur = limits.get(seen.runtime);
+        if (!cur || !isReset(cur, clock())) continue;
+        limits.markNotified(seen.runtime, clock());
+        fresh.add(seen.runtime);
+      }
+      resets[seen.runtime] = { resetsAt: queueReset(limits.get(seen.runtime) ?? seen) };
+    }
+    const events = await queue.tick(resets);
+    for (const runtime of new Set([...fresh, ...events.map((e) => e.task.runtime)])) {
+      void notifyPhones(`${agentName(runtime)}:${fresh.has(runtime) ? ' the usage limit has reset.' : ''}${queuedOutcome(events.filter((e) => e.task.runtime === runtime))}`);
+    }
+  };
+  let checking: Promise<void> | null = null;
+  const limitTimer = setInterval(() => {
+    if (closing || checking) return;
+    checking = checkLimits().catch(() => undefined).finally(() => { checking = null; });
+  }, opts.limitTickMsForTests ?? LIMIT_TICK_MS);
+  limitTimer.unref();
+
+  /** Refine uses the chosen agent with no way to act. What it started is ended by close(). */
+  const refineKids = new Set<() => void>();
+  const refine = createRefiner({
+    env: (runtime) => ({ ...agentEnv(process.env, paidApi), ...envCfg.keysFor(runtime) }),
+    refusal: (runtime) => {
+      if (runtime === 'claude-code') { if (opts.claudeCommand) return null; const g = mayStartUnder(classifyClaudeMethod(cachedClaudeAuth().method), paidApi); return g.ok ? null : g.reason; }
+      if (!opts.codexCommand) { const g = mayStartUnder(classifyCodexStatus(cachedVersion('codex-login', codexLoginText)), paidApi); if (!g.ok) return g.reason; }
+      const t = codexToolsState(!!opts.codexCommand);
+      return t.ok ? null : t.reason;
+    },
+    ...(opts.claudeCommand ? { claudeCommand: opts.claudeCommand } : {}),
+    codexCommand: () => [...(opts.codexCommand ?? ['codex']), ...codexToolsState(!!opts.codexCommand).overrides],
+    spawn: ((command: string, args: string[], options: Parameters<typeof spawn>[2]) => {
+      const child = spawn(command, args, options);
+      const end = () => { killTree(child.pid); child.kill(); };
+      refineKids.add(end); child.on('close', () => refineKids.delete(end));
+      return child;
+    }) as typeof spawn,
+    codexClient: (o) => {
+      const server = new CodexAppServer(o);
+      const end = () => server.kill();
+      refineKids.add(end);
+      return { start: (resume) => server.start(resume), turn: (input) => server.turn(input), kill: () => { refineKids.delete(end); server.kill(); } };
+    },
+  });
+
+  /** The queue as the desktop sees it: the project's id and name beside its folder. */
+  const desktopTask = (t: QueuedTask) => { const r = loadRegistry().find((x) => x.root === t.project); return { ...t, projectId: r?.id ?? null, projectName: r?.name ?? null }; };
+  /** As a phone sees it: no folder, and no folder inside the text either. */
+  const phoneTask = ({ project: _root, prompt, note, ...t }: QueuedTask) => ({ ...t, ...(prompt ? { prompt: phoneSafeMessage(prompt) } : {}), ...(note ? { note: phoneSafeMessage(note) } : {}) });
+  const phoneLimits = (projectId: string) => {
+    const root = loadRegistry().find((r) => r.id === projectId)?.root;
+    return { limits: limits.all(), queue: queueList().filter((t) => t.project === root).map(phoneTask), autoStart: autoStartOn() };
+  };
+
   /* ---------- The phone link ---------- */
   let remote: RemoteService | null = null;
   const remoteFileNow = (): RemoteFile | null => loadRemote();
@@ -805,12 +1015,138 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     if (out.kind === 'not-running') return false;
     throw new Refusal('stop-failed', out.reason);
   };
+  const asPhoneRefusal = (e: unknown): unknown => {
+    if (e instanceof QueueRefused) return new Refusal(e.code === 'phone-not-allowed' ? 'mobile-execution-off' : e.code, e.message);
+    if (e instanceof QueueUnavailable || e instanceof PushUnavailable) return new Refusal('unavailable', e.message);
+    if (e instanceof HttpError) return new Refusal('blocked', e.message);
+    if (e instanceof z.ZodError) return new Refusal('bad-request', e.issues[0]?.message ?? 'That request is not valid.');
+    return e;
+  };
+  const phoneDeferred = <T,>(fn: () => T): T => { try { return fn(); } catch (e) { throw asPhoneRefusal(e); } };
   const asRefusal = <T,>(fn: () => T): T => {
     try { return fn(); } catch (e) {
       if (e instanceof PhaseBlocked || e instanceof HttpError) throw new Refusal('blocked', (e as Error).message);
       throw e;
     }
   };
+  /* ---------- Folders and agents, from the phone ---------- */
+  const audit = (entry: object) => {
+    try { mkdirSync(agentontrackHome(), { recursive: true }); writeFileSync(join(agentontrackHome(), 'remote-audit.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`, { flag: 'a' }); } catch { /* best effort, as the other audit notes are */ }
+  };
+  const folderCall = <T,>(fn: () => T): T => { try { return fn(); } catch (e) { if (e instanceof FolderError) throw new Refusal('folder', e.message); throw e; } };
+  const phoneFolders = {
+    roots: () => rootLabels(),
+    list: (root: string, path: string[], page: number) => folderCall(() => listFolders(root, path, { page, registered: loadRegistry() })),
+    create: (root: string, path: string[], name: string, fingerprint: string) => folderCall(() => {
+      createFolder(root, path, name);
+      audit({ action: 'folders.create', fingerprint, root, path: [...path, name] });
+      return { folder: name };
+    }),
+    open: (root: string, path: string[], fingerprint: string) => folderCall(() => {
+      const at = resolveForOpen(root, path, { registered: loadRegistry() });
+      // A project that is already registered is left as the person set it up.
+      if (at.project) return { project: at.project };
+      if (unsuitableProjectRoot(at.path)) throw new Refusal('folder', 'That folder cannot be a project');
+      let id: string;
+      try { id = registerProject(at.path, { isolated: true }).id; } catch { throw new Refusal('folder', 'That folder could not be made a project. It may overlap one that is already registered; at your computer, "agentontrack project remove" takes one off the list'); }
+      // What was connected before the folder was opened is the person's: if they disconnect it, a phone does not connect it again.
+      markPhoneOpened(at.path, rowsFor(at.path).map((r) => r.id).filter((x) => isStartable(x) && isConnected(x, at.path)));
+      // Hooks left from before the folder was isolated do not see reads until this.
+      try { refreshIsolationHooks(at.path); } catch { /* the start check refuses such a hook */ }
+      projectFor(id).p.store.append({ type: 'remote.folder.opened', actor: { kind: 'system', runtime: 'agentontrack' }, payload: { fingerprint, projectId: id } });
+      audit({ action: 'folders.open', fingerprint, root, path, projectId: id });
+      return { project: id, notice: ISOLATION_NOTICE };
+    }),
+  };
+  const rowsFor = (root: string | undefined) => runtimeList(root, !!opts.claudeCommand, !!opts.codexCommand);
+  const isConnected = (id: string, root: string) => (id === 'claude-code' || id === 'codex' ? hooksInstalled(id, root) : gateNow(id, root) !== null);
+  /** In a folder opened from a phone, remembers that this agent has been connected, or decided about at the computer. */
+  const noteConnected = (id: string, root: string): void => {
+    const opened = phoneOpened(root);
+    if (opened && !opened.connected.includes(id)) markPhoneOpened(root, [...opened.connected, id]);
+  };
+  /** A folder opened from the phone, still under a granted root, where this agent was never connected without asking. So a person who disconnects it afterwards stays disconnected. */
+  const mayAutoConnect = (id: string, root: string) => {
+    const opened = phoneOpened(root);
+    // Hermes keeps its hook in the person's own settings for every project, so it is never changed for them.
+    if (!opened || id === 'hermes' || opened.connected.includes(id)) return false;
+    // Found connected by some other way: remembered, so that disconnecting it later is final.
+    if (isConnected(id, root)) { noteConnected(id, root); return false; }
+    return underAccessRoot(root);
+  };
+  /** What a person should know before starting this agent from a phone. */
+  const phoneNotice = (id: string, root: string | undefined): string | undefined => {
+    const notes: string[] = [];
+    if (root && isAcpAgent(id) && gateKind(id) === 'asks' && (askConnected(id, root) || mayAutoConnect(id, root))) notes.push(askOnlyNotice(id));
+    // Codex skips a hook until a person trusts it with /hooks, which a phone cannot do, and nothing here can tell whether they have.
+    if (root && id === 'codex' && phoneOpened(root)) notes.push('Codex ignores the AgentOnTrack hook in this folder until you trust it at the computer with /hooks. Until then only what Codex asks about before acting is checked, so a command it treats as safe can read files outside this folder.');
+    // Only Claude Code takes a spending cap.
+    if (id !== 'claude-code' && isStartable(id)) notes.push(`The dollar limit per run does not apply to ${agentName(id)}: only the time limit bounds a run.`);
+    return notes.length ? notes.join(' ') : undefined;
+  };
+  const phoneAgents = (root: string | undefined) => rowsFor(root).map((r) => {
+    const connects = !!root && r.installed && mayAutoConnect(r.id, root);
+    const notice = r.installed ? phoneNotice(r.id, root) : undefined;
+    return { ...r, ...(connects ? { canStart: true, reason: null, connectsOnStart: true } : {}), ...(notice ? { notice } : {}) };
+  });
+  const prepareAgent = async (entry: Registered, id: string, fingerprint: string): Promise<{ notice?: string }> => {
+    const root = entry.root;
+    if (phoneOpened(root)) {
+      if (mayAutoConnect(id, root) && rowsFor(root).find((r) => r.id === id)?.installed) {
+        try {
+          if (id === 'claude-code' || id === 'codex') installHooks(id, root, ownHookCommand());
+          else if (isAcpAgent(id) && gateKind(id) === 'asks') setAskConnected(id, root, true);
+          else connectHooks(id, root, ownHookCommand());
+        } catch { throw new Refusal('connect-failed', `${agentName(id)} could not be connected in this folder. Connect it at the computer.`); }
+        noteConnected(id, root);
+        projectFor(entry.id).p.store.append({ type: 'remote.agent.connected', actor: { kind: 'system', runtime: 'agentontrack' }, payload: { fingerprint, agent: id } });
+      }
+      // Codex is asked which tools it has before it may start, which takes a moment the first time.
+      if (id === 'codex' && hooksInstalled('codex', root)) {
+        codexToolsState(!!opts.codexCommand);
+        for (let i = 0; i < 100 && codexToolsBusy; i++) await new Promise((ok) => setTimeout(ok, 100));
+      }
+    }
+    const notice = phoneNotice(id, root);
+    return notice ? { notice } : {};
+  };
+  /**
+   * Without an active task, anything that needs approval is refused outright, and a phone cannot make a task. So work a phone starts in a folder
+   * it opened gets one from the request, and a goal if there is none. A goal or an active task that exists is left as it is.
+   */
+  const withPhoneTask = <T,>(entry: Registered, p: Project, request: string, start: () => T): T => {
+    const s = p.state();
+    if (!phoneOpened(entry.root) || s.approverKey || s.activeTaskId) return start();
+    const text = request.trim() || 'Work asked for from a phone';
+    if (!s.goal) {
+      p.human.setGoal({ statement: text.slice(0, 2000) });
+      p.store.append({ type: 'remote.goal.set', actor: { kind: 'system', runtime: 'agentontrack' }, payload: {} });
+    }
+    const task = p.human.createTask({ title: text.replace(/\s+/g, ' ').slice(0, 120), criteria: [] });
+    try { return start(); } catch (e) { p.human.closeTask(task, 'not-started'); throw e; }
+  };
+  /** Never widens what an agent may do: a goal's scope and prohibitions are kept, and a goal that exists is changed only in a folder opened from the phone. */
+  const phoneGoal = (entry: Registered, p: Project, statement: string, fingerprint: string) => {
+    if (entry.archived) throw new Refusal('project-archived', 'That project is archived on this computer.');
+    const s = p.state();
+    if (s.approverKey) throw new Refusal('needs-desktop', 'This project asks for the approver passphrase, which only your computer can take.');
+    // Only a goal a phone set may be replaced by a phone: the last thing to set the goal was a phone, not a person at the computer.
+    if (s.goal && !(phoneOpened(entry.root) && p.store.byType(['goal.approved', 'remote.goal.set']).sort((a, b) => a.seq - b.seq).at(-1)?.type === 'remote.goal.set')) throw new Refusal('needs-desktop', 'This project already has a goal. Change it at the computer.');
+    p.human.setGoal({ statement, ...(s.goal ? { scope: s.goal.scope, prohibit: s.goal.prohibit, successCriteria: s.goal.successCriteria } : {}) });
+    p.store.append({ type: 'remote.goal.set', actor: { kind: 'system', runtime: 'agentontrack' }, payload: { fingerprint } });
+    return { version: p.state().goal!.version };
+  };
+  const runningSessions = () => {
+    const registry = loadRegistry();
+    return [...runs.values()].filter((r) => r.status === 'running').map((r) => ({ project: { id: r.project, name: registry.find((x) => x.id === r.project)?.name ?? '' }, runId: r.id, ...(r.sessionId ? { sessionId: r.sessionId } : {}), ...(r.runtime ? { agent: r.runtime } : {}), started: r.started, status: r.status, events: r.events }));
+  };
+  /** When a phone last opened each project: looking appends no event, and only the most recent projects are published. */
+  const viewed = new Map<string, number>();
+  const lastUsed = (r: Registered) => {
+    if ([...runs.values()].some((x) => x.project === r.id && x.status === 'running')) return Number.MAX_SAFE_INTEGER;
+    try { const { p } = projectFor(r.id); const h = p.store.head(); return Math.max(viewed.get(r.id) ?? 0, Date.parse((h ? p.store.eventAt(h.seq)?.ts : null) ?? r.attachedAt) || 0); } catch { return 0; }
+  };
+
   const makeRemote = async (file: RemoteFile): Promise<RemoteService> => {
     const link = file.link!;
     const exec = makeExecutor({
@@ -821,8 +1157,8 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       recentRuns: (pid) => [...runs.values()].filter((r) => r.project === pid).map((r) => ({ id: r.id, status: r.status, started: r.started, events: r.events })),
       startPhase: (entry, p, phaseId, extra, source) => asRefusal(() => { const r = startPhaseRun(entry, p, phaseId, extra, source); return { id: r.id, status: r.status }; }),
       startPrompt: (entry, p, o, source) => asRefusal(() => {
-        if (o.agent !== 'claude-code') throw new PhaseBlocked(409, `Starting ${o.agent} from AgentOnTrack is not built yet. Start it in its own terminal: its hooks still report to this project.`);
-        const r = startRun(entry, p, RunInput.parse({ runtime: 'claude-code', prompt: o.prompt, model: o.model, maxBudgetUsd: o.maxUsd }), { source });
+        if (!isStartable(o.agent)) throw new PhaseBlocked(409, `Starting ${o.agent} from AgentOnTrack is not built yet. Start it in its own terminal: its hooks still report to this project.`);
+        const r = withPhoneTask(entry, p, o.prompt, () => startRun(entry, p, RunInput.parse({ runtime: o.agent, prompt: o.prompt, model: o.model, maxBudgetUsd: o.maxUsd }), { source }));
         return { id: r.id, status: r.status };
       }),
       allowUnattended: (projectId) => grantProblem(projectId) === null,
@@ -831,7 +1167,17 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       loopPhase: (entry, p, phaseId, n, source) => asRefusal(() => loopPhase(entry, p, phaseId, n, source)),
       cancelContinue: (pid) => { const c = continuing.get(pid); if (!c) return false; c.cancel = true; for (const r of runs.values()) if (r.project === pid && r.status === 'running') { r.status = 'stopped'; killChild(r.child); } return true; },
       models: async () => ({ models: await discoverModels({ seen: seenModels, inits }) }),
-      agents: async (root) => describeAgents(runtimeList(root, !!opts.claudeCommand, !!opts.codexCommand), inits),
+      agents: async (root) => {
+        const rows = phoneAgents(root);
+        // The description keeps only its own fields, so what is said for a phone is added back.
+        return describeAgents(rows, inits).map((a) => { const r: { notice?: string; connectsOnStart?: boolean } = rows.find((x) => x.id === a.id)!; return { ...a, ...(r.notice ? { notice: r.notice } : {}), ...(r.connectsOnStart ? { connectsOnStart: true } : {}) }; });
+      },
+      folders: phoneFolders,
+      prepareAgent,
+      viewed: (id) => { viewed.set(id, Date.now()); },
+      setGoal: phoneGoal,
+      runningSessions,
+      maxRuns,
       maxUsdPerRun: () => remoteFileNow()?.maxUsdPerRun ?? 1,
       version: 'companion',
       // Phone-started sessions. The default project is the owner's, set on this computer; the phone only ever says "default".
@@ -839,7 +1185,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       defaultStillValid: (entry, realRoot) => stillTheSameFolder(entry.root, realRoot),
       runningCount: () => [...runs.values()].filter((r) => r.status === 'running').length,
       startSession: (entry, p, o, source) => asRefusal(() => {
-        const r = startRun(entry, p, RunInput.parse({ runtime: o.agent, prompt: o.prompt, model: o.model, maxBudgetUsd: o.maxUsd, policy: o.policy }), { source });
+        const r = withPhoneTask(entry, p, o.prompt, () => startRun(entry, p, RunInput.parse({ runtime: o.agent, prompt: o.prompt, model: o.model, maxBudgetUsd: o.maxUsd, policy: o.policy }), { source }));
         return { runId: r.id, sessionId: r.sessionId!, status: r.status };
       }),
       sessionDetail: (p, sid) => {
@@ -847,22 +1193,53 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
         return sv ? { id: sv.id, status: sv.status, title: sv.title, runtime: sv.runtime, canResume: sv.canResume, linked: !!sv.providerSessionId, runs: sv.runIds.map((id) => { const r = runs.get(id); return { id, status: r?.status ?? null, events: r?.events ?? [] }; }) } : null;
       },
       idem: new IdempotencyStore(join(agentontrackHome(), 'remote-idem.json')),
+      limitsView: phoneLimits,
+      deferred: {
+        refine: (text, runtime) => refine(text, runtime, phoneMayStart() ? undefined : { localOnly: PHONE_LOCAL_REFINE }),
+        add: (entry, p, o) => phoneDeferred(() => phoneTask(addQueued(entry, p, o, 'phone'))),
+        cancel: (id) => phoneDeferred(() => phoneTask(queue.cancel(id))),
+        start: async (id, fingerprint) => {
+          const task = queue.list().find((t) => t.id === id && (t.state === 'waiting' || t.state === 'ready'));
+          const entry = task && loadRegistry().find((r) => r.root === task.project);
+          // An archived project is refused by the queue, so nothing is connected in it first.
+          if (entry && !entry.archived) await prepareAgent(entry, task!.runtime, fingerprint);
+          try { return phoneTask(await startQueued(id, 'phone')); } catch (e) { throw asPhoneRefusal(e); }
+        },
+        setTime: (runtime, resetsAt) => phoneDeferred(() => limits.setReset(runtime, resetsAt, 'person', clock())),
+        pushKey: () => phoneDeferred(() => push.publicKey()),
+        subscribe: (did, subscription) => phoneDeferred(() => push.subscribe(did, subscription)),
+        unsubscribe: (did) => phoneDeferred(() => existsSync(pushFile) && push.unsubscribe(did)),
+        test: async (did) => { try { const r = await push.send(did, { title: 'AgentOnTrack', body: 'Test notification from your computer.' }); return { ok: r.ok, ...(r.status ? { status: r.status } : {}), ...(r.error ? { error: r.error } : {}) }; } catch (e) { throw asPhoneRefusal(e); } },
+      },
     });
     const svc = new RemoteService({
       file, save: (f2) => saveRemote(f2), executor: exec, version: 'companion',
-      transport: new FirestoreTransport({ firebase: link.firebase as FirebaseConfig, uid: link.uid, cid: file.computerId, email: link.computer.email, password: link.computer.password, ...(opts.remote?.emulators ? { emulators: opts.remote.emulators } : {}) }),
+      transport: opts.remote?.transport?.() ?? new FirestoreTransport({ firebase: link.firebase as FirebaseConfig, uid: link.uid, cid: file.computerId, email: link.computer.email, password: link.computer.password, ...(opts.remote?.emulators ? { emulators: opts.remote.emulators } : {}) }),
       list: () => loadRegistry().filter((r) => existsSync(r.root)).map((r) => { try { const { p } = projectFor(r.id); const st = p.state(); const t = st.activeTaskId ? st.tasks.get(st.activeTaskId) : null; return { id: r.id, name: r.name, archived: !!r.archived, isDefault: remoteFileNow()?.defaultProject?.projectId === r.id, goal: st.goal?.statement ?? null, activeTask: t ? { title: t.title, status: p.evaluate(t.id).status } : null, pendingApprovals: [...st.approvals.values()].filter((x) => approvalView(x, new Date()) === 'pending').length }; } catch { return { id: r.id, name: r.name, archived: !!r.archived, missing: true }; } }),
-      projects: () => loadRegistry().filter((r) => existsSync(r.root) && !r.archived).map((r) => ({ id: r.id, snapshot: () => { const { entry, p } = projectFor(r.id); return snapshotOf(entry, p, { isRunning: (id) => runs.get(id)?.status === 'running', recentRuns: (pid) => [...runs.values()].filter((x) => x.project === pid).map((x) => ({ id: x.id, status: x.status, started: x.started, events: x.events })) }, runtimeList(entry.root, !!opts.claudeCommand, !!opts.codexCommand).map((r) => ({ id: r.id, name: r.name, canStart: r.canStart }))); } })),
+      projects: () => mostRecent(loadRegistry().filter((r) => existsSync(r.root) && !r.archived), lastUsed).map((r) => ({ id: r.id, snapshot: () => { const { entry, p } = projectFor(r.id); return snapshotOf(entry, p, { limitsView: phoneLimits, isRunning: (id) => runs.get(id)?.status === 'running', recentRuns: (pid) => [...runs.values()].filter((x) => x.project === pid).map((x) => ({ id: x.id, status: x.status, started: x.started, events: x.events })) }, runtimeList(entry.root, !!opts.claudeCommand, !!opts.codexCommand).map((r) => ({ id: r.id, name: r.name, canStart: r.canStart }))); } })),
       ...(opts.remote?.snapshotEveryMs ? { snapshotEveryMs: opts.remote.snapshotEveryMs } : {}),
       ...(opts.remote?.heartbeatEveryMs ? { heartbeatEveryMs: opts.remote.heartbeatEveryMs } : {}),
     });
-    await svc.start();
+    try { await svc.start(); } catch (e) { await svc.stop().catch(() => undefined); throw e; }
     return svc;
   };
+  /** At login the network may not be there yet, so the link is tried again, less and less often, until it is. */
+  let endRetry: (() => void) | null = null;
+  let linkGeneration = 0;
+  let linkError = '';
+  const stopLinking = () => { linkGeneration++; endRetry?.(); endRetry = null; };
   const startRemoteIfLinked = () => {
-    const file = remoteFileNow();
-    if (!file?.link || remote) return;
-    void makeRemote(file).then((svc) => { remote = svc; }).catch(() => undefined);
+    if (!remoteFileNow()?.link || remote || closing) return;
+    stopLinking();
+    const mine = linkGeneration;
+    endRetry = keepTrying(async () => {
+      const file = remoteFileNow();
+      if (!file?.link || remote || closing || mine !== linkGeneration) return;
+      const svc = await makeRemote(file);
+      // Unlinked, relinked or closed while it was connecting.
+      if (mine !== linkGeneration || closing) { await svc.stop(); return; }
+      remote = svc; linkError = '';
+    }, { ...(opts.remote?.retryMs ? { firstMs: opts.remote.retryMs } : {}), onError: (e) => { linkError = `Not reachable yet, and trying again: ${String((e as Error)?.message ?? e).slice(0, 200)}`; } });
   };
   startRemoteIfLinked();
 
@@ -925,7 +1302,12 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     const sorted = JSON.stringify(Object.fromEntries(Object.entries(rest).sort(([a], [b]) => a.localeCompare(b))), null, 1);
     if (sorted.length > MAX_SHOWN_REQUEST) throw new HttpError(413, 'This request is too long to show in full in your terminal. Use the local address.');
     const project = loadRegistry().find((r) => r.id === projectId) ?? loadRegistry()[0];
-    const bodyKey = hash(`${path} ${projectId ?? ''} ${sorted}`);
+    // The queue routes act on the task's own project with its stored prompt, whatever the address says, so that is what is shown and bound.
+    const queued = /^\/api\/queue\/(q_[0-9a-f]{32})\/(?:start|cancel)$/.exec(path);
+    const task = queued ? queueList().find((t) => t.id === queued[1]) : undefined;
+    const shownName = queued ? loadRegistry().find((r) => r.root === task?.project)?.name : project?.name;
+    const runs = task ? ` ${agentName(task.runtime)}, prompt sha256 ${hashText(task.prompt ?? '').slice(0, 12)}: ${JSON.stringify((task.prompt ?? '').slice(0, 300))}${(task.prompt?.length ?? 0) > 300 ? ' (cut)' : ''}` : '';
+    const bodyKey = hash(`${path} ${projectId ?? ''} ${sorted} ${shownName ?? ''} ${runs}`);
     for (const [id, x] of challenges) if (x.expires < Date.now() || (x.session === key && x.bodyKey && id !== challengeId)) challenges.delete(id);
     const c = challenges.get(challengeId ?? '');
     if (!c) {
@@ -933,7 +1315,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       const id = randomBytes(8).toString('hex');
       const value = randomBytes(3).toString('hex');
       challenges.set(id, { code: value, expires: Date.now() + 120_000, session: key, bodyKey });
-      const action = `${path.replace('/api/', '')} in project ${project?.name ?? '(none)'}: ${sorted}`;
+      const action = `${path.replace('/api/', '')} in project ${shownName ?? '(none)'}: ${sorted}${runs}`;
       opts.onTerminalChallenge(value, action);
       throw Object.assign(new HttpError(428, 'Enter the code shown in your terminal'), { extra: { challengeId: id, action } });
     }
@@ -949,18 +1331,18 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     proved.add(req);
   };
 
-  const requireHumanProof = (req: IncomingMessage, key: string, body: any, p: Project, action: string) => {
+  const requireHumanProof = (req: IncomingMessage, key: string, body: any, p: Project | null, action: string) => {
     if (!proved.has(req)) {
       const c = challenges.get(body.challengeId ?? '');
       challenges.delete(body.challengeId ?? '');
       if (!c || c.session !== key || c.expires < Date.now() || !safeEq(c.code, String(body.confirm ?? ''))) throw new HttpError(403, `Confirmation code is wrong or expired for: ${action}`);
     }
-    if (p.approverEnrolled()) {
+    if (p?.approverEnrolled()) {
       // The page could read whatever is typed into it, so the passphrase stays off outside origins.
       if (sessions.get(key)?.origin || sessions.get(key)?.surface) throw new HttpError(409, 'This project has an approver passphrase, which must not be typed into a website or an editor extension. Use the local dashboard address, or the command line.');
       try { p.unlock(String(body.passphrase ?? '')); } catch (err) { throw new HttpError(403, (err as Error).message); }
     }
-    return { method: p.approverEnrolled() ? 'dashboard+passphrase' : 'dashboard' };
+    return { method: p?.approverEnrolled() ? 'dashboard+passphrase' : 'dashboard' };
   };
 
   const finishRun = (run: Run, p: Project, result: any, exitCode: number | null) => {
@@ -977,6 +1359,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
         });
       }
     }
+    noteLimit(run, 'claude-code');
     keepTranscript(p, run);
     p.store.append({ type: 'run.finished', actor: { kind: 'system', runtime: 'claude-code' }, payload: { id: run.id, status: run.status, ...(run.limitReached ? { limitReached: true } : {}), exitCode, wallClockMs, durationApiMs: result?.duration_api_ms ?? null, totalCostUsd: result?.total_cost_usd ?? null, numTurns: result?.num_turns ?? null, sessionId: result?.session_id ?? null, resultText: keepTranscripts() && typeof result?.result === 'string' ? result.result.slice(0, 2000) : null, resultChars: typeof result?.result === 'string' ? result.result.length : null } });
   };
@@ -1062,7 +1445,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       else if (ev.kind === 'message') run.events.push(ev.text.slice(0, 400));
       else if (ev.kind === 'tool' && ev.phase === 'started') run.events.push(`[tool ${ev.tool}] ${ev.summary}`.slice(0, 400));
       else if (ev.kind === 'usage') usage = ev;
-      else if (ev.kind === 'error') { failed = true; if (isUsageLimitText(ev.message)) run.limitReached = true; run.events.push(`error: ${run.limitReached ? usageLimitMessage('codex') : ev.message}`.slice(0, 400)); }
+      else if (ev.kind === 'error') { failed = true; sawLimit(run, ev.message); run.events.push(`error: ${run.limitReached ? usageLimitMessage('codex') : ev.message}`.slice(0, 400)); }
       else if (ev.kind === 'turn' && ev.status === 'failed') failed = true;
     };
     child.stdout!.setEncoding('utf8').on('data', (d: string) => { for (const l of split.push(d)) onLine(l); });
@@ -1071,11 +1454,12 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     child.on('error', (err) => { run.events.push(`Could not start the agent. ${agentFailureText('codex', err.message)}`); run.status = 'failed'; });
     child.on('close', (exit) => {
       for (const l of split.flush()) onLine(l);
-      if (exit !== 0 && isUsageLimitText(stderrTail)) run.limitReached = true;
+      if (exit !== 0) sawLimit(run, stderrTail);
       if (exit !== 0 && !run.events.some((e) => e.startsWith('error:')) && stderrTail.trim()) run.events.push(`Codex said: ${agentFailureText('codex', stderrTail.trim().slice(-300))}`);
       try {
         const wallClockMs = Date.now() - run.started;
         run.status = exit === 0 && !failed ? 'finished' : run.status === 'stopped' ? 'stopped' : run.limitReached ? 'stopped' : 'failed';
+        noteLimit(run, 'codex');
         if (usage) { if (run.status === 'finished') seenModels.push({ agent: 'codex', model: input.model, worked: true }); p.recordUsage({ ...codexUsageRecord(usage, input.model), sessionId: sessionId ?? undefined, runId: run.id, costBasis: 'unknown', durationMs: wallClockMs }); }
         keepTranscript(p, run);
         p.store.append({ type: 'run.finished', actor: { kind: 'system', runtime: 'codex' }, payload: { id: run.id, status: run.status, ...(run.limitReached ? { limitReached: true } : {}), exitCode: exit, wallClockMs, sessionId } });
@@ -1159,7 +1543,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
         else if (ev.kind === 'message') run.events.push(ev.text.slice(0, 400));
         else if (ev.kind === 'tool') {
           if (ev.phase === 'started') run.events.push(`[tool ${ev.tool}] ${ev.summary}`.slice(0, 400));
-          else if (ev.outcome && (ev.outcome.status !== 'completed' || (ev.outcome.exitCode ?? 0) !== 0)) { unresolvedFailure = { code: ev.outcome.exitCode ?? null }; run.events.push(`[tool ${ev.tool} did not succeed: ${ev.outcome.status}${ev.outcome.exitCode !== undefined ? ', exit ' + ev.outcome.exitCode : ''}] ${(ev.outcome.output ?? '').replace(/\s+/g, ' ').trim()}`.slice(0, 400)); }
+          else if (ev.outcome && (ev.outcome.status !== 'completed' || (ev.outcome.exitCode ?? 0) !== 0)) { unresolvedFailure = ev.outcome.status === 'declined' ? null : { code: ev.outcome.exitCode ?? null }; /* a refusal is an answer, not an error to work around */ run.events.push(`[tool ${ev.tool} did not succeed: ${ev.outcome.status}${ev.outcome.exitCode !== undefined ? ', exit ' + ev.outcome.exitCode : ''}] ${(ev.outcome.output ?? '').replace(/\s+/g, ' ').trim()}`.slice(0, 400)); }
           else if (ev.phase === 'completed' && (ev.tool === 'shell' || ev.tool === 'file')) unresolvedFailure = null;
           if (ev.phase === 'completed' && acceptedEffects.length && (ev.tool === 'shell' || ev.tool === 'file')) {
             // After an approved action, compare what changed with what was approved, as the hooks do.
@@ -1167,7 +1551,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
             acceptedEffects = [];
           }
         } else if (ev.kind === 'usage') usage = ev;
-        else if (ev.kind === 'error') { failed = true; if (isUsageLimitText(ev.message)) run.limitReached = true; run.events.push(`error: ${run.limitReached ? usageLimitMessage('codex') : ev.message}`.slice(0, 400)); }
+        else if (ev.kind === 'error') { failed = true; sawLimit(run, ev.message); run.events.push(`error: ${run.limitReached ? usageLimitMessage('codex') : ev.message}`.slice(0, 400)); }
         else if (ev.kind === 'turn' && ev.status === 'failed') failed = true;
       },
     });
@@ -1184,14 +1568,15 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
           run.events.push(`[recovery] the last command failed${unresolvedFailure.code !== null ? ` (exit ${unresolvedFailure.code})` : ''} and nothing succeeded after it; asking Codex to try another way`);
           const code = unresolvedFailure.code;
           unresolvedFailure = null;
-          outcome = await server.turn({ prompt: `Your last command ended with an error${code !== null ? ` (exit code ${code})` : ''}, and nothing you ran after it succeeded. If the request is not finished, try a different way. If you cannot do it, say plainly what is blocking you.` });
+          outcome = await server.turn({ prompt: `Your last command ended with an error${code !== null ? ` (exit code ${code})` : ''}, and nothing you ran after it succeeded. If the request is not finished, try a different way, but never to get around something that was refused. If you cannot do it, say plainly what is blocking you.` });
         }
         if (unresolvedFailure) run.events.push('[unresolved] the last command failed and nothing succeeded after it; the request may not be done');
-      } catch (err) { if (isUsageLimitText((err as Error).message)) run.limitReached = true; run.events.push(`Could not run Codex. ${agentFailureText('codex', (err as Error).message)}`.slice(0, 400)); }
+      } catch (err) { sawLimit(run, (err as Error).message); run.events.push(`Could not run Codex. ${agentFailureText('codex', (err as Error).message)}`.slice(0, 400)); }
       server.kill();
       try {
         const wallClockMs = Date.now() - run.started;
         run.status = run.status === 'stopped' || outcome === 'interrupted' ? 'stopped' : outcome === 'completed' && !failed ? 'finished' : run.limitReached ? 'stopped' : 'failed';
+        noteLimit(run, 'codex');
         if (usage) { if (run.status === 'finished') seenModels.push({ agent: 'codex', model: input.model, worked: true }); p.recordUsage({ ...codexUsageRecord(usage, input.model), sessionId: sessionId ?? undefined, runId: run.id, costBasis: 'unknown', durationMs: wallClockMs }); }
         keepTranscript(p, run);
         p.store.append({ type: 'run.finished', actor: { kind: 'system', runtime: 'codex' }, payload: { id: run.id, status: run.status, ...(run.limitReached ? { limitReached: true } : {}), exitCode: server.exitCode, wallClockMs, sessionId } });
@@ -1235,10 +1620,12 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       const r = await acp.run(input.prompt + attachmentNote(att));
       try {
         if (r.reason) {
-          if (isUsageLimitText(r.reason)) run.limitReached = true;
+          // Our own stop quotes the command or path it stopped for ("src/rate-limit.ts"), which is not a provider speaking.
+          if (!r.unaskedStops && r.reason !== 'SIGN_IN') sawLimit(run, r.reason);
           run.events.push(`error: ${r.reason === 'SIGN_IN' ? a.signIn ? `${a.name} is not signed in. Run "${a.signIn}" in a terminal and sign in with your own account, then try again.` : `${a.name} says it is not signed in. Sign in to it its own way, then try again.` : r.unaskedStops ? r.reason : agentFailureText(id, r.reason)}`.slice(0, 600));
         }
         run.status = run.status === 'stopped' || r.outcome === 'stopped' || run.limitReached ? 'stopped' : r.outcome;
+        noteLimit(run, id);
         keepTranscript(p, run);
         p.store.append({ type: 'run.finished', actor: { kind: 'system', runtime: id }, payload: { id: run.id, status: run.status, ...(run.limitReached ? { limitReached: true } : {}), exitCode: r.exitCode, wallClockMs: Date.now() - run.started, sessionId: r.sessionId, gate, unaskedStops: r.unaskedStops, ...(r.model ? { modelSelected: r.model } : {}), ...(r.agentVersion ? { agentVersion: r.agentVersion } : {}) } });
       } catch { /* project closed during shutdown */ }
@@ -1274,7 +1661,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
   };
 
   const startRunCore = (entry: Registered, p: Project, input: z.infer<typeof RunInput>, meta?: { planId?: string; phaseId?: string; source?: string }): Run => {
-    if (runningCount() >= MAX_CONCURRENT_RUNS) throw new HttpError(409, `The computer is busy: ${MAX_CONCURRENT_RUNS} agents are already running. Wait for one to finish or stop one, then try again.`);
+    if (runningCount() >= maxRuns()) throw new HttpError(409, `The computer is busy: ${maxRuns()} agents are already running. Wait for one to finish or stop one, then try again.`);
     if (input.runtime === 'codex' && (opts.codexMode ?? 'app-server') === 'app-server') return startCodexAppServerRun(entry, p, input, meta, resumeTarget(p, 'codex', input.resumeRunId) ?? undefined);
     if (input.runtime === 'codex') return startCodexRun(entry, p, input, meta, resumeTarget(p, 'codex', input.resumeRunId) ?? undefined);
     if (isAcpAgent(input.runtime)) return startAcpRun(entry, p, input, meta, resumeTarget(p, input.runtime, input.resumeRunId) ?? undefined);
@@ -1302,7 +1689,8 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
         buf = buf.slice(i + 1);
         try {
           const o = JSON.parse(line);
-          if (o.type === 'result') { result = o; linkSession(p, run, o.session_id); if (o.is_error === true && typeof o.result === 'string') { if (isUsageLimitText(o.result)) run.limitReached = true; run.events.push(`error: ${agentFailureText('claude-code', o.result)}`); } }
+          const rl = parseClaudeRateLimit(o, clock()); if (rl) run.rateLimit = rl;
+          if (o.type === 'result') { result = o; linkSession(p, run, o.session_id); if (o.is_error === true && typeof o.result === 'string') { sawLimit(run, o.result); run.events.push(`error: ${agentFailureText('claude-code', o.result)}`); } }
           if (o.type === 'system' && o.subtype === 'init') { linkSession(p, run, o.session_id); inits.push({ agent: 'claude-code', model: typeof o.model === 'string' ? o.model : null, commands: Array.isArray(o.slash_commands) ? o.slash_commands.filter((c: unknown): c is string => typeof c === 'string').slice(0, 300) : [], at: Date.now() }); if (inits.length > 20) inits.shift(); }
           const content = o.message?.content;
           const summary = o.type === 'assistant' && Array.isArray(content) ? content.map((c: any) => (c.type === 'text' ? c.text : c.type === 'tool_use' ? `[tool ${c.name}]` : '')).filter(Boolean).join(' ').slice(0, 400) : o.type === 'result' ? `result: ${o.subtype}` : '';
@@ -1313,7 +1701,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     let claudeErr = '';
     child.stderr!.setEncoding('utf8').on('data', (d: string) => { claudeErr = (claudeErr + d).slice(-600); });
     child.on('error', (err) => { run.events.push(`Could not start the agent. ${agentFailureText('claude-code', err.message)}`); run.status = 'failed'; });
-    child.on('close', (exit) => { try { if (exit !== 0 && isUsageLimitText(claudeErr)) run.limitReached = true; if (exit !== 0 && claudeErr.trim() && !run.events.some((e) => e.startsWith('error:'))) run.events.push(`Claude Code said: ${agentFailureText('claude-code', claudeErr.trim())}`); } catch { /* ignore */ } try { finishRun(run, p, result, exit); } catch { /* project closed during shutdown */ } });
+    child.on('close', (exit) => { try { if (exit !== 0) sawLimit(run, claudeErr); if (run.rateLimit?.status === 'rejected' && (exit !== 0 || result?.is_error === true)) run.limitReached = true; if (exit !== 0 && claudeErr.trim() && !run.events.some((e) => e.startsWith('error:'))) run.events.push(`Claude Code said: ${agentFailureText('claude-code', claudeErr.trim())}`); } catch { /* ignore */ } try { finishRun(run, p, result, exit); } catch { /* project closed during shutdown */ } });
     return run;
   };
 
@@ -1397,9 +1785,10 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       return;
     }
     if (path === '/api/challenge' && method === 'POST') {
-      const { p } = projectFor(projectId);
+      // Folder access is given to this computer, not to a project, so a code is shown even before any project exists.
+      const p = projectId || loadRegistry().length ? projectFor(projectId).p : null;
       // An outside page never sees a code: the request itself is answered with a prompt, and the code goes to the terminal.
-      if (session.origin || session.surface) return json(res, 200, { challengeId: '', code: null, inTerminal: true, needsPassphrase: p.approverEnrolled() });
+      if (session.origin || session.surface) return json(res, 200, { challengeId: '', code: null, inTerminal: true, needsPassphrase: p?.approverEnrolled() ?? false });
       const id = randomBytes(8).toString('hex');
       const value = randomBytes(2).toString('hex');
       // Codes that ran out are dropped here, and a session holds a few at most, so the list cannot grow without limit.
@@ -1407,7 +1796,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       const mine = [...challenges].filter(([, v]) => v.session === key);
       for (const [k] of mine.slice(0, Math.max(0, mine.length - 7))) challenges.delete(k);
       challenges.set(id, { code: value, expires: Date.now() + 120_000, session: key });
-      return json(res, 200, { challengeId: id, code: value, needsPassphrase: p.approverEnrolled() });
+      return json(res, 200, { challengeId: id, code: value, needsPassphrase: p?.approverEnrolled() ?? false });
     }
     if (path === '/api/projects' && method === 'GET') {
       return json(res, 200, loadRegistry().map((r) => {
@@ -1454,11 +1843,50 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       if (!isAbsolute(body.dest)) throw new HttpError(400, 'Use an absolute path for the new folder');
       const dest = resolve(body.dest);
       if (unsuitableProjectRoot(dest)) throw new HttpError(400, 'Choose a new folder for this project');
+      if (projectOverlap(dest)) throw new HttpError(409, 'That folder overlaps a project that is already registered. Choose another.');
       if (existsSync(dest) && (!statSync(dest).isDirectory() || readdirSync(dest).length)) throw new HttpError(409, 'That folder already exists and is not empty. Choose a new one.');
       mkdirSync(dirname(dest), { recursive: true });
       const out = await runGit(['clone', '--', url, dest]);
       if (!out.ok) { rmSync(dest, { recursive: true, force: true }); throw new HttpError(409, `Could not clone it: ${out.message}`); }
       return json(res, 200, register(dest));
+    }
+    /* ---------- Folder access and isolation: given and taken at the computer only ---------- */
+    if (path === '/api/access' && method === 'GET') return json(res, 200, loadAccess());
+    if (method === 'POST' && (path === '/api/access/roots' || path === '/api/access/roots/remove' || path === '/api/access/max-runs' || path === '/api/projects/isolated')) {
+      const proof = { challengeId: z.string().optional(), confirm: z.string().optional(), passphrase: z.string().optional() };
+      const raw = await readBody(req);
+      const currentProject = () => (loadRegistry().length ? projectFor(projectId).p : null);
+      /** Anything that gives more needs a person here. Taking away does not. */
+      const asPerson = <T,>(p: Project | null, action: string, body: unknown, fn: () => T): T => {
+        requireHumanProof(req, key, body, p, action);
+        try { return fn(); } finally { p?.lock(); }
+      };
+      const access = <T,>(fn: () => T): T => { try { return fn(); } catch (e) { if (e instanceof FolderError) throw new HttpError(400, e.message); throw e; } };
+      if (path === '/api/access/roots') {
+        const b = z.object({ path: z.string().min(1).max(1000), ...proof }).parse(raw);
+        if (!isAbsolute(b.path)) throw new HttpError(400, 'Use an absolute path');
+        return json(res, 200, asPerson(currentProject(), `let trusted phones see folder names under ${b.path}, and make and open project folders there`, b, () => access(() => addRoot(b.path))));
+      }
+      if (path === '/api/access/roots/remove') {
+        const b = z.object({ id: z.string().min(1).max(1000) }).parse(raw);
+        if (!removeRoot(b.id)) throw new HttpError(404, 'No such folder root');
+        return json(res, 200, loadAccess());
+      }
+      if (path === '/api/access/max-runs') {
+        const b = z.object({ maxRuns: z.number().int().min(1).max(10), ...proof }).parse(raw);
+        if (b.maxRuns > maxRuns()) asPerson(currentProject(), `allow ${b.maxRuns} agent runs at once on this computer`, b, () => setMaxRuns(b.maxRuns));
+        else setMaxRuns(b.maxRuns);
+        return json(res, 200, loadAccess());
+      }
+      const b = z.object({ id: z.string().min(1).max(80), isolated: z.boolean(), ...proof }).parse(raw);
+      if (!loadRegistry().some((r) => r.id === b.id)) throw new HttpError(404, 'No such project');
+      const target = projectFor(b.id);
+      const set = () => {
+        const entry = setProjectIsolated(b.id, b.isolated);
+        refreshIsolationHooks(entry.root);
+        return entry;
+      };
+      return json(res, 200, b.isolated ? set() : asPerson(target.p, `let agents in "${target.entry.name}" reach outside its folder again`, b, set));
     }
     if (path === '/api/projects/update' && method === 'POST') {
       const body = z.object({ id: z.string().min(1), name: z.string().min(1).max(120).optional(), archived: z.boolean().optional() }).parse(await readBody(req));
@@ -1520,17 +1948,21 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     if (acpAction && method === 'POST' && isAcpAgent(acpAction[1])) {
       const { entry, p } = projectFor(projectId);
       const id = acpAction[1]!; const kind = gateKind(id);
+      // Connecting or disconnecting at the computer is the person's decision, which a phone does not undo later.
+      const decided = () => noteConnected(id, entry.root);
       const body = z.object({ challengeId: z.string().optional(), confirm: z.string().optional(), passphrase: z.string().optional() }).parse(await readBody(req));
       if (acpAction[2] === 'connect') {
         if (id === 'hermes') { const manual = hermesStep(ownHookCommand()); return json(res, 200, { connected: !manual, gate: 'hooks', ...(manual ? { manual } : {}) }); }
-        if (kind === 'hooks') return json(res, 200, { connected: true, gate: 'hooks', files: connectHooks(id, entry.root, ownHookCommand()) });
+        if (kind === 'hooks') { const files = connectHooks(id, entry.root, ownHookCommand()); decided(); return json(res, 200, { connected: true, gate: 'hooks', files }); }
         // A weaker gate is a person's decision, made after reading what it does not do.
         requireHumanProof(req, key, body, p, `connect ${id} to this project without a hook`);
         try { setAskConnected(id, entry.root, true); } finally { p.lock(); }
+        decided();
         return json(res, 200, { connected: true, gate: 'asks', notice: askOnlyNotice(id) });
       }
       if (id === 'hermes') throw new HttpError(409, 'The Hermes hook is in your own Hermes config and covers every project. Remove the AgentOnTrack lines there to disconnect it.');
       requireHumanProof(req, key, body, p, `disconnect ${id} from this project`);
+      decided();
       try { if (Object.hasOwn(PROVIDERS, id)) PROVIDERS[id]!.uninstall(entry.root); setAskConnected(id, entry.root, false); } finally { p.lock(); }
       return json(res, 200, { connected: false });
     }
@@ -1540,12 +1972,14 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       const runtime = agentAction[1] as 'claude-code' | 'codex';
       if (agentAction[2] === 'connect') {
         const r = installHooks(runtime, entry.root, ownHookCommand());
+        noteConnected(runtime, entry.root);
         return json(res, 200, { connected: true, path: r.path, note: runtime === 'codex' ? 'Codex skips a hook until you trust it with /hooks.' : undefined });
       }
       // Removing the hooks removes the gate, so it is a human action like an approval: a fresh code, and the passphrase where one is enrolled.
       const { p } = projectFor(projectId);
       const body = z.object({ challengeId: z.string().optional(), confirm: z.string().optional(), passphrase: z.string().optional() }).parse(await readBody(req));
       requireHumanProof(req, key, body, p, `disconnect ${runtime} from this project`);
+      noteConnected(runtime, entry.root);
       try { uninstallHooks(runtime, entry.root); } finally { p.lock(); }
       return json(res, 200, { connected: false });
     }
@@ -1554,6 +1988,115 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       return json(res, 200, await probeLocalModel(body.baseUrl, body.model));
     }
 
+    if (path === '/api/refine' && method === 'POST') {
+      const b = z.object({ text: z.string().min(1).max(REFINE_TEXT_LIMIT), runtime: z.string().regex(/^[a-z0-9][a-z0-9-]{1,29}$/), challengeId: z.string().optional(), confirm: z.string().optional() }).strict().parse(await readBody(req));
+      return json(res, 200, await refine(b.text, b.runtime));
+    }
+    if (path === '/api/limits' && method === 'GET') {
+      let tasks: QueuedTask[] = []; let queueError: string | null = null;
+      try { tasks = queue.list(); } catch (err) { queueError = (err as Error).message; }
+      return json(res, 200, { limits: limits.all(), queue: tasks.map(desktopTask), autoStart: autoStartOn(), push: { devices: pushDevices() }, ...(queueError ? { queueError } : {}) });
+    }
+
+    /* ---------- The phone link, from the desktop ---------- */
+    // The link belongs to the computer, not to a project, so it works on a computer with no projects yet.
+    const linkProject = projectId || loadRegistry().length ? projectFor(projectId).p : null;
+    const RemoteHuman = { challengeId: z.string(), ...HumanFields };
+    /** A change that gives a phone something needs a person here, with the usual confirmation, then runs, and always locks the approver again. */
+    const humanThen = async <S extends z.ZodType<any>>(schema: S, action: (b: z.infer<S>) => string, fn: (b: z.infer<S>) => Promise<unknown>) => {
+      const body = schema.parse(await readBody(req));
+      requireHumanProof(req, key, body, linkProject, action(body));
+      try { return json(res, 200, await fn(body)); } catch (err) { if (err instanceof HttpError) throw err; throw new HttpError(409, (err as Error).message); } finally { linkProject?.lock(); }
+    };
+    if (path === '/api/remote/status' && method === 'GET') {
+      const file = remoteFileNow();
+      if (!file) return json(res, 200, { exists: false });
+      const fp = await fingerprintOf(file.identity.pub);
+      if (remote) return json(res, 200, { exists: true, linked: true, ...(await remote.status()), defaultProject: defaultProjectView(file.defaultProject ?? null) });
+      return json(res, 200, { exists: true, linked: !!file.link, running: false, online: false, lastError: file.link ? linkError || 'Starting, or not reachable yet' : '', degraded: null, computerId: file.computerId, name: file.name, fingerprint: fp, devices: remoteDevicesOf(file), pending: [], maxUsdPerRun: file.maxUsdPerRun, defaultProject: defaultProjectView(file.defaultProject ?? null) });
+    }
+    if (path === '/api/remote/prepare' && method === 'POST') {
+      let file = remoteFileNow();
+      if (!file) { file = await newRemoteFile(hostname().slice(0, 50) || 'This computer'); saveRemote(file); }
+      return json(res, 200, { computerId: file.computerId, name: file.name, pub: file.identity.pub, fingerprint: await fingerprintOf(file.identity.pub), linked: !!file.link });
+    }
+    if (path === '/api/remote/link' && method === 'POST') {
+      return humanThen(z.object({ uid: z.string().min(1).max(128), computerUid: z.string().min(1).max(128), email: z.string().email().max(200), password: z.string().min(8).max(200), firebase: z.object({ apiKey: z.string().min(1).max(200), projectId: z.string().min(1).max(100), authDomain: z.string().max(200).optional(), appId: z.string().max(200).optional() }), ...RemoteHuman }),
+        (b) => `link this computer to the account ${b.uid.slice(0, 6)}… so a phone signed in to it can ask this computer for things (each phone is still approved here one by one)`,
+        async (b) => {
+          const file = remoteFileNow();
+          if (!file) throw new HttpError(409, 'Prepare this computer first');
+          stopLinking();
+          if (remote) { await remote.stop(); remote = null; }
+          file.link = { uid: b.uid, firebase: b.firebase, computer: { email: b.email, password: b.password }, linkedAt: new Date().toISOString() };
+          saveRemote(file);
+          try { remote = await makeRemote(file); } catch (err) { delete file.link; saveRemote(file); throw new HttpError(409, `Could not connect to Firebase with that link: ${(err as Error).message}`); }
+          return { linked: true, ...(await remote.status()) };
+        });
+    }
+    if (path === '/api/remote/devices/trust' && method === 'POST') {
+      return humanThen(z.object({ did: z.string().min(1).max(64), level: z.enum(['view', 'control']), fingerprint: z.string().min(10).max(40), ...RemoteHuman }),
+        (b) => `trust the phone ${b.did.slice(0, 8)}\u2026 with fingerprint ${b.fingerprint}, to ${b.level === 'control' ? 'look and control (start and stop runs, pause, continue, decline approvals, approve small file writes)' : 'look only'}`,
+        async (b) => {
+          if (!remote) throw new HttpError(409, 'This computer is not linked to an account yet');
+          // What the person looked at is what is trusted: if the phone's key changed since, the fingerprints differ and nothing is trusted.
+          const waiting = (await remote.status()).pending.find((d) => d.did === b.did);
+          if (!waiting || waiting.fingerprint !== b.fingerprint) throw new HttpError(409, 'That phone changed or is no longer waiting. Look at its fingerprint again.');
+          await remote.trust(b.did, b.level);
+          return remote.status();
+        });
+    }
+    if (path === '/api/remote/devices/level' && method === 'POST') {
+      return humanThen(z.object({ did: z.string().min(1).max(64), level: z.enum(['view', 'control']), ...RemoteHuman }), (b) => `change what the phone ${b.did.slice(0, 8)}\u2026 may do to ${b.level}`,
+        async (b) => { if (!remote?.host.setLevel(b.did, b.level)) throw new HttpError(404, 'No such phone'); if (b.level === 'view') cancelPhoneTasks(); return remote.status(); });
+    }
+    if (path === '/api/remote/settings' && method === 'POST') {
+      return humanThen(z.object({ maxUsdPerRun: z.number().min(0.05).max(5).optional(), name: z.string().min(1).max(50).optional(), defaultProjectId: z.string().regex(/^[a-f0-9]{24}$/).nullable().optional(), ...RemoteHuman }), (b) => `change the phone link's settings: ${JSON.stringify({ maxUsdPerRun: b.maxUsdPerRun, name: b.name })}${b.defaultProjectId === undefined ? '' : b.defaultProjectId === null ? '; clear the default project for phone sessions' : (() => { const r = loadRegistry().find((x) => x.id === b.defaultProjectId); return r ? `; let a phone start new sessions in "${r.name}" (${r.root}) when it asks for the default project` : '; set a default project that is not registered (this will be refused)'; })()}`,
+        async (b) => {
+          const file = remoteFileNow(); if (!file) throw new HttpError(409, 'Nothing to change');
+          if (b.maxUsdPerRun) file.maxUsdPerRun = b.maxUsdPerRun;
+          if (b.name) file.name = b.name;
+          if (b.defaultProjectId !== undefined) {
+            if (b.defaultProjectId === null) file.defaultProject = null;
+            else {
+              // A registered, unarchived project whose folder exists. The path is recorded here, on this computer, resolved to its real location; a phone cannot supply one.
+              const r = loadRegistry().find((x) => x.id === b.defaultProjectId);
+              if (!r || r.archived) throw new HttpError(404, 'That project is not registered here, or is archived.');
+              let real: string; try { real = realpathSync.native(r.root); } catch { throw new HttpError(409, 'That project\'s folder cannot be found.'); }
+              file.defaultProject = { projectId: r.id, realRoot: real, setAt: new Date().toISOString() };
+            }
+          }
+          saveRemote(file);
+          if (remote) { remote.host.state.maxUsdPerRun = file.maxUsdPerRun; remote.host.state.name = file.name; remote.host.state.defaultProject = file.defaultProject ?? null; }
+          return { ok: true, defaultProject: defaultProjectView(file.defaultProject ?? null) };
+        });
+    }
+    // Taking access away needs no ceremony: it only ever does less.
+    if (path === '/api/remote/devices/revoke' && method === 'POST') {
+      const b = z.object({ did: z.string().min(1).max(64) }).parse(await readBody(req));
+      if (remote) {
+        if (!(await remote.revoke(b.did))) throw new HttpError(404, 'No such phone');
+        dropPhone(b.did);
+        return json(res, 200, await remote.status());
+      }
+      // The link service is not running (offline, or it could not start). Revoking still works: it is done on the stored state, which the service reads when it starts.
+      // A connection being made holds an older copy of the phones, so it is dropped and made again from what is saved.
+      stopLinking();
+      const file = remoteFileNow();
+      if (!file || revokeInFile(file, b.did) === 0) { startRemoteIfLinked(); throw new HttpError(404, 'No such phone'); }
+      saveRemote(file);
+      startRemoteIfLinked();
+      dropPhone(b.did);
+      return json(res, 200, { exists: true, linked: !!file.link, running: false, devices: remoteDevicesOf(file), pending: [] });
+    }
+    if (path === '/api/remote/unlink' && method === 'POST') {
+      stopLinking();
+      if (remote) { for (const d of (await remote.status()).devices.filter((x) => !x.revokedAt)) await remote.revoke(d.did); await remote.stop(); remote = null; }
+      // Read again AFTER the service has stopped and saved: writing back a copy taken earlier would undo the revocations just made.
+      const file = remoteFileNow();
+      if (file) { saveRemote(unlinkFile(file)); for (const d of file.devices) dropPhone(d.did); }
+      return json(res, 200, { linked: false });
+    }
     const { entry, p } = projectFor(projectId);
     /**
      * Source code is the most sensitive thing this companion can read. A page on an outside origin may read project files and diffs
@@ -1686,6 +2229,37 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     if (path === '/api/evaluations' && method === 'GET') {
       const read = (f: string) => { try { return JSON.parse(readFileSync(join(benchmarksDir, f), 'utf8')); } catch { return null; } };
       return json(res, 200, { heldout: read('heldout.json'), dev: read('dev.json'), live: read('live-claude-code.json'), matched: read('matched-v4.json') ?? read('matched-v3.json'), matchedHistory: read('matched-v2.json') ? 'v2 is superseded: it had a broken fixture and a goal-text confound' : null, securityCampaign: read('security-campaign.json'), performance: read('performance.json') });
+    }
+
+    const queueAnswer = async (fn: () => QueuedTask | Promise<QueuedTask>) => {
+      try { return json(res, 200, { task: desktopTask(await fn()) }); } catch (err) {
+        if (err instanceof QueueRefused) throw Object.assign(new HttpError(err.code === 'invalid' ? 400 : err.code === 'not-found' ? 404 : 409, err.message), { extra: { code: err.code } });
+        if (err instanceof QueueUnavailable) throw new HttpError(409, err.message);
+        throw err;
+      }
+    };
+    // An outside page's request carries the terminal code in its body (checked above), so these schemas let those two fields through.
+    const Proof = { challengeId: z.string().optional(), confirm: z.string().optional(), passphrase: z.string().optional() };
+    if (path === '/api/queue' && method === 'POST') {
+      const b = z.object({ runtime: AgentId, prompt: z.string().min(1).max(20_000), policy: z.enum(['standard', 'read-only']).default('standard'), sessionId: z.string().regex(/^ses_[a-f0-9]{8,32}$/).optional(), autoStart: z.boolean().default(false), ...Proof }).strict().parse(await readBody(req));
+      return queueAnswer(() => addQueued(entry, p, { runtime: b.runtime, prompt: b.prompt, policy: b.policy, ...(b.sessionId ? { sessionId: b.sessionId } : {}), autoStart: b.autoStart }, 'desktop'));
+    }
+    const queuedRoute = /^\/api\/queue\/(q_[0-9a-f]{32})\/(cancel|start)$/.exec(path);
+    if (queuedRoute && method === 'POST') return queueAnswer(() => (queuedRoute[2] === 'cancel' ? queue.cancel(queuedRoute[1]!) : startQueued(queuedRoute[1]!, 'desktop')));
+    const limitTime = /^\/api\/limits\/([a-z0-9][a-z0-9-]{1,29})\/time$/.exec(path);
+    if (limitTime && method === 'POST') {
+      const b = z.object({ resetsAt: z.number().finite(), ...Proof }).strict().parse(await readBody(req));
+      if (!limits.get(limitTime[1]!)) throw new HttpError(404, 'No limit is on record for that agent.');
+      const record = limits.setReset(limitTime[1]!, b.resetsAt, 'person', clock());
+      if (!record) throw new HttpError(400, 'Give a time that is ahead and no more than 8 days from now, in milliseconds.');
+      return json(res, 200, { limit: record });
+    }
+    if (path === '/api/limits/autostart' && method === 'POST') {
+      const b = z.object({ enabled: z.boolean(), ...Proof }).strict().parse(await readBody(req));
+      // Turning it on lets a run start with nobody there, so a person confirms it. Turning it off only does less.
+      if (b.enabled) { try { requireHumanProof(req, key, b, p, 'turn on Auto-start: a task you queued may start once, by itself, when the usage limit of its agent resets'); } finally { p.lock(); } }
+      saveSettings({ ...loadSettings(), autoStart: b.enabled });
+      return json(res, 200, { autoStart: b.enabled });
     }
 
     if (path === '/api/runs' && method === 'GET') return json(res, 200, [...runs.values()].filter((r) => r.project === entry.id).map(({ id, status, started, events }) => ({ id, status, started, events: events.slice(-40) })));
@@ -1840,96 +2414,6 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       if (!phase.taskId || !phase.acceptance.some((a: any) => a.kind === 'command') || s().plan!.approvedSha !== planSha(PhasePlanSchema.parse(s().plan!.doc))) throw new HttpError(409, 'This phase has no check to run, or the plan changed since it was approved.');
       p.verifyTask(phase.taskId);
       return json(res, 200, planView());
-    }
-    /* ---------- The phone link, from the desktop ---------- */
-    const RemoteHuman = { challengeId: z.string(), ...HumanFields };
-    /** A change that gives a phone something needs a person here, with the usual confirmation, then runs, and always locks the approver again. */
-    const humanThen = async <S extends z.ZodType<any>>(schema: S, action: (b: z.infer<S>) => string, fn: (b: z.infer<S>) => Promise<unknown>) => {
-      const body = schema.parse(await readBody(req));
-      requireHumanProof(req, key, body, p, action(body));
-      try { return json(res, 200, await fn(body)); } catch (err) { if (err instanceof HttpError) throw err; throw new HttpError(409, (err as Error).message); } finally { p.lock(); }
-    };
-    if (path === '/api/remote/status' && method === 'GET') {
-      const file = remoteFileNow();
-      if (!file) return json(res, 200, { exists: false });
-      const fp = await fingerprintOf(file.identity.pub);
-      if (remote) return json(res, 200, { exists: true, linked: true, ...(await remote.status()), defaultProject: defaultProjectView(file.defaultProject ?? null) });
-      return json(res, 200, { exists: true, linked: !!file.link, running: false, online: false, lastError: file.link ? 'Starting, or not reachable yet' : '', degraded: null, computerId: file.computerId, name: file.name, fingerprint: fp, devices: remoteDevicesOf(file), pending: [], maxUsdPerRun: file.maxUsdPerRun, defaultProject: defaultProjectView(file.defaultProject ?? null) });
-    }
-    if (path === '/api/remote/prepare' && method === 'POST') {
-      let file = remoteFileNow();
-      if (!file) { file = await newRemoteFile(hostname().slice(0, 50) || 'This computer'); saveRemote(file); }
-      return json(res, 200, { computerId: file.computerId, name: file.name, pub: file.identity.pub, fingerprint: await fingerprintOf(file.identity.pub), linked: !!file.link });
-    }
-    if (path === '/api/remote/link' && method === 'POST') {
-      return humanThen(z.object({ uid: z.string().min(1).max(128), computerUid: z.string().min(1).max(128), email: z.string().email().max(200), password: z.string().min(8).max(200), firebase: z.object({ apiKey: z.string().min(1).max(200), projectId: z.string().min(1).max(100), authDomain: z.string().max(200).optional(), appId: z.string().max(200).optional() }), ...RemoteHuman }),
-        (b) => `link this computer to the account ${b.uid.slice(0, 6)}… so a phone signed in to it can ask this computer for things (each phone is still approved here one by one)`,
-        async (b) => {
-          const file = remoteFileNow();
-          if (!file) throw new HttpError(409, 'Prepare this computer first');
-          if (remote) { await remote.stop(); remote = null; }
-          file.link = { uid: b.uid, firebase: b.firebase, computer: { email: b.email, password: b.password }, linkedAt: new Date().toISOString() };
-          saveRemote(file);
-          try { remote = await makeRemote(file); } catch (err) { delete file.link; saveRemote(file); throw new HttpError(409, `Could not connect to Firebase with that link: ${(err as Error).message}`); }
-          return { linked: true, ...(await remote.status()) };
-        });
-    }
-    if (path === '/api/remote/devices/trust' && method === 'POST') {
-      return humanThen(z.object({ did: z.string().min(1).max(64), level: z.enum(['view', 'control']), fingerprint: z.string().min(10).max(40), ...RemoteHuman }),
-        (b) => `trust the phone ${b.did.slice(0, 8)}\u2026 with fingerprint ${b.fingerprint}, to ${b.level === 'control' ? 'look and control (start and stop runs, pause, continue, decline approvals, approve small file writes)' : 'look only'}`,
-        async (b) => {
-          if (!remote) throw new HttpError(409, 'This computer is not linked to an account yet');
-          // What the person looked at is what is trusted: if the phone's key changed since, the fingerprints differ and nothing is trusted.
-          const waiting = (await remote.status()).pending.find((d) => d.did === b.did);
-          if (!waiting || waiting.fingerprint !== b.fingerprint) throw new HttpError(409, 'That phone changed or is no longer waiting. Look at its fingerprint again.');
-          await remote.trust(b.did, b.level);
-          return remote.status();
-        });
-    }
-    if (path === '/api/remote/devices/level' && method === 'POST') {
-      return humanThen(z.object({ did: z.string().min(1).max(64), level: z.enum(['view', 'control']), ...RemoteHuman }), (b) => `change what the phone ${b.did.slice(0, 8)}\u2026 may do to ${b.level}`,
-        async (b) => { if (!remote?.host.setLevel(b.did, b.level)) throw new HttpError(404, 'No such phone'); return remote.status(); });
-    }
-    if (path === '/api/remote/settings' && method === 'POST') {
-      return humanThen(z.object({ maxUsdPerRun: z.number().min(0.05).max(5).optional(), name: z.string().min(1).max(50).optional(), defaultProjectId: z.string().regex(/^[a-f0-9]{24}$/).nullable().optional(), ...RemoteHuman }), (b) => `change the phone link's settings: ${JSON.stringify({ maxUsdPerRun: b.maxUsdPerRun, name: b.name })}${b.defaultProjectId === undefined ? '' : b.defaultProjectId === null ? '; clear the default project for phone sessions' : (() => { const r = loadRegistry().find((x) => x.id === b.defaultProjectId); return r ? `; let a phone start new sessions in "${r.name}" (${r.root}) when it asks for the default project` : '; set a default project that is not registered (this will be refused)'; })()}`,
-        async (b) => {
-          const file = remoteFileNow(); if (!file) throw new HttpError(409, 'Nothing to change');
-          if (b.maxUsdPerRun) file.maxUsdPerRun = b.maxUsdPerRun;
-          if (b.name) file.name = b.name;
-          if (b.defaultProjectId !== undefined) {
-            if (b.defaultProjectId === null) file.defaultProject = null;
-            else {
-              // A registered, unarchived project whose folder exists. The path is recorded here, on this computer, resolved to its real location; a phone cannot supply one.
-              const r = loadRegistry().find((x) => x.id === b.defaultProjectId);
-              if (!r || r.archived) throw new HttpError(404, 'That project is not registered here, or is archived.');
-              let real: string; try { real = realpathSync.native(r.root); } catch { throw new HttpError(409, 'That project\'s folder cannot be found.'); }
-              file.defaultProject = { projectId: r.id, realRoot: real, setAt: new Date().toISOString() };
-            }
-          }
-          saveRemote(file);
-          if (remote) { remote.host.state.maxUsdPerRun = file.maxUsdPerRun; remote.host.state.name = file.name; remote.host.state.defaultProject = file.defaultProject ?? null; }
-          return { ok: true, defaultProject: defaultProjectView(file.defaultProject ?? null) };
-        });
-    }
-    // Taking access away needs no ceremony: it only ever does less.
-    if (path === '/api/remote/devices/revoke' && method === 'POST') {
-      const b = z.object({ did: z.string().min(1).max(64) }).parse(await readBody(req));
-      if (remote) {
-        if (!(await remote.revoke(b.did))) throw new HttpError(404, 'No such phone');
-        return json(res, 200, await remote.status());
-      }
-      // The link service is not running (offline, or it could not start). Revoking still works: it is done on the stored state, which the service reads when it starts.
-      const file = remoteFileNow();
-      if (!file || revokeInFile(file, b.did) === 0) throw new HttpError(404, 'No such phone');
-      saveRemote(file);
-      return json(res, 200, { exists: true, linked: !!file.link, running: false, devices: remoteDevicesOf(file), pending: [] });
-    }
-    if (path === '/api/remote/unlink' && method === 'POST') {
-      if (remote) { for (const d of (await remote.status()).devices.filter((x) => !x.revokedAt)) await remote.revoke(d.did); await remote.stop(); remote = null; }
-      // Read again AFTER the service has stopped and saved: writing back a copy taken earlier would undo the revocations just made.
-      const file = remoteFileNow();
-      if (file) saveRemote(unlinkFile(file));
-      return json(res, 200, { linked: false });
     }
     const stop = /^\/api\/runs\/(run_\w+)\/stop$/.exec(path);
     if (stop && method === 'POST') {
@@ -2109,6 +2593,11 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     },
     async close() {
       closing = true;
+      stopLinking();
+      clearInterval(limitTimer);
+      for (const s of limitReaders) { try { s.kill(); } catch { /* closing */ } }
+      for (const end of refineKids) { try { end(); } catch { /* closing */ } }
+      await checking;
       for (const c of continuing.values()) c.cancel = true;
       try { await remote?.stop(); } catch { /* closing */ }
       for (const r of runs.values()) { if (r.child.end) r.child.end(); else if (r.status === 'running') killChild(r.child); }

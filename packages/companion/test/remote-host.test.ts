@@ -84,7 +84,7 @@ describe('a request from a trusted phone', () => {
   });
 
   it('is refused if it names an action a phone cannot ask for', async () => {
-    for (const bad of ['shell.exec', 'file.write', 'project.create', 'policy.set', 'goal.set', 'team.set', 'plan.approve', 'deploy', '']) {
+    for (const bad of ['shell.exec', 'file.write', 'project.create', 'policy.set', 'goal.close', 'access.add', 'team.set', 'plan.approve', 'deploy', '']) {
       expect(await answer(await host.handle(await ask(bad))), bad).toMatchObject({ ok: false, code: expect.stringMatching(/unknown-action|malformed/) });
     }
     expect(ran).toEqual([]);
@@ -172,5 +172,32 @@ describe('taking trust away never depends on the link service (audit 2026-11-19)
     expect(file.devices.find((d) => d.did === did)!.revokedAt).toBeTruthy();
     expect(file.devices.find((d) => d.did === 'phone-2')!.revokedAt).toBeUndefined();
     expect(revokeInFile(file, did, T)).toBe(0);
+  });
+});
+
+describe('a slow refine', () => {
+  it('does not hold back the same phone\'s stop, is run once, and is not run again after it', async () => {
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+    const calls: string[] = [];
+    const slow = await new RemoteHost(file, async (action) => { calls.push(action); if (action === 'prompt.refine') await gate; return { done: action }; }, () => undefined, () => T).init();
+    const env = await ask('prompt.refine', { text: 'x', runtime: 'codex' });
+    const first = slow.handle(env);
+    const again = slow.handle(env);
+    expect(await answer(await slow.handle(await ask('run.stop', { runId: 'run_1' })))).toMatchObject({ ok: true });
+    expect(await answer(await slow.handle(await ask('run.stop', {}, { ctr: 1 })))).toMatchObject({ ok: false, code: 'replayed' });
+    release();
+    expect(await answer(await first)).toMatchObject({ ok: true, result: { done: 'prompt.refine' } });
+    expect(await again).toEqual(await first);
+    expect(await slow.handle(env)).toEqual(await first);
+    expect(calls).toEqual(['prompt.refine', 'run.stop']);
+  });
+});
+
+describe('a phone approved to look only', () => {
+  it('may subscribe to notifications and may not queue, start, refine or set a limit time', async () => {
+    host.setLevel(did, 'view');
+    for (const a of ['push.config', 'push.subscribe', 'push.unsubscribe', 'push.test']) expect(await answer(await host.handle(await ask(a))), a).toMatchObject({ ok: true });
+    for (const a of ['queue.add', 'queue.cancel', 'queue.start', 'limits.time', 'prompt.refine']) expect(await answer(await host.handle(await ask(a))), a).toMatchObject({ ok: false, code: 'view-only' });
+    expect(ran.map((r) => r.action)).toEqual(['push.config', 'push.subscribe', 'push.unsubscribe', 'push.test']);
   });
 });

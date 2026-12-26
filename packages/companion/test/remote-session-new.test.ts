@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Project, type Registered } from '@agentontrack/core';
 import { IdempotencyStore, IdempotencyUnavailable } from '../src/idempotency.js';
-import { MAX_RUNNING_FOR_PHONE_START, makeExecutor, stillTheSameFolder, type ExecDeps } from '../src/remote-actions.js';
+import { DEFAULT_MAX_RUNS } from '../src/folders.js';
+import { makeExecutor, stillTheSameFolder, type ExecDeps } from '../src/remote-actions.js';
 import { CONTROL_ACTIONS, READ_ACTIONS, Refusal, type HostContext, type TrustedDevice } from '../src/remote-host.js';
 
 const ID_A = 'a'.repeat(24); const ID_B = 'b'.repeat(24);
@@ -99,9 +100,9 @@ describe('starting a session in a named project', () => {
   });
 
   it('refuses while several runs are already going, and starts nothing', async () => {
-    running = MAX_RUNNING_FOR_PHONE_START;
+    running = DEFAULT_MAX_RUNS;
     expect(await code('session.new', params())).toBe('busy');
-    running = MAX_RUNNING_FOR_PHONE_START - 1;
+    running = DEFAULT_MAX_RUNS - 1;
     expect(await code('session.new', params())).toBe('ran');
     expect(started).toHaveLength(1);
   });
@@ -109,7 +110,7 @@ describe('starting a session in a named project', () => {
 
 describe('the run cap', () => {
   it('also applies to an ordinary run.start from the phone, not only to new sessions', async () => {
-    running = 3;
+    running = 4;
     expect(await code('run.start', { project: ID_A, prompt: 'do it' })).toBe('busy');
     running = 0;
     expect(await code('run.start', { project: ID_A, prompt: 'do it' })).toBe('ran');
@@ -242,7 +243,7 @@ describe('what a phone may NOT put in the request', () => {
   });
 
   it('refuses an unknown agent or policy, a prompt that starts with a hyphen or is too long or empty, a bad key, a wrong version, and a spend above the cap', async () => {
-    const bad: object[] = [{ agent: 'hermes' }, { agent: 'claude-code; rm -rf' }, { policy: 'bypass' }, { policy: 'accept-edits' }, { policy: 'dangerously-skip-permissions' }, { prompt: '-p evil' }, { prompt: 'x'.repeat(4001) }, { prompt: '' }, { idemKey: 'short' }, { idemKey: 'has spaces and !!'.padEnd(30, 'x') }, { idemKey: 'k'.repeat(65) }, { v: 2 }, { v: undefined }, { maxUsd: 6 }, { maxUsd: 0 }, { maxUsd: -1 }, { model: '-x' }, { model: 'a b' }];
+    const bad: object[] = [{ agent: 'Hermes' }, { agent: 'claude-code; rm -rf' }, { policy: 'bypass' }, { policy: 'accept-edits' }, { policy: 'dangerously-skip-permissions' }, { prompt: '-p evil' }, { prompt: 'x'.repeat(4001) }, { prompt: '' }, { idemKey: 'short' }, { idemKey: 'has spaces and !!'.padEnd(30, 'x') }, { idemKey: 'k'.repeat(65) }, { v: 2 }, { v: undefined }, { maxUsd: 6 }, { maxUsd: 0 }, { maxUsd: -1 }, { model: '-x' }, { model: 'a b' }];
     for (const over of bad) expect(await code('session.new', params(over))).toBe('bad-request');
     expect(started).toEqual([]);
   });
@@ -275,5 +276,16 @@ describe('stillTheSameFolder (the default project is checked against the real fo
     expect(stillTheSameFolder(real, chosen)).toBe(false);
     rmSync(real, { recursive: true, force: true });
     expect(stillTheSameFolder(real, chosen)).toBe(false); // gone
+  });
+});
+
+describe('looking at a project, and model names', () => {
+  it('marks the project a phone opens as viewed, and takes a model name with a slash', async () => {
+    const seen: string[] = [];
+    const look = makeExecutor({ registry: () => reg, projectFor: () => ({ entry: reg[0]!, p: pA }), isRunning: () => false, stopRun: () => false, recentRuns: () => [], startPhase: () => ({ id: 'x', status: 'r' }), startPrompt: () => ({ id: 'x', status: 'r' }), loopPhase: () => ({ started: true, note: '' }), continuePlan: () => ({ started: true, note: '' }), cancelContinue: () => true, models: async () => [], agents: async () => [], maxUsdPerRun: () => 1, version: 't', viewed: (id) => seen.push(id) });
+    await look('project.snapshot', { project: ID_A }, ctx);
+    expect(seen).toEqual([ID_A]);
+    await run('session.new', params({ model: 'openrouter/some-model@1' }));
+    expect(started[0]!.model).toBe('openrouter/some-model@1');
   });
 });

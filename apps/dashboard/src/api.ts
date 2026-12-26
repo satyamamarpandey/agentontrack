@@ -95,6 +95,9 @@ async function postWith<T>(path: string, body: Record<string, unknown> | object,
   return out;
 }
 
+/** Refines a dictated prompt for review. It starts no coding run. */
+export const refinePrompt = (text: string, runtime: string) => post<{ text: string; engine: 'claude-code' | 'codex' | 'local'; note?: string }>('/api/refine', { text, runtime });
+
 /** A fresh key for one click. It is 32 hex characters, inside the companion's 22 to 64 character rule. */
 const newStartKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 

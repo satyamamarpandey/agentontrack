@@ -463,14 +463,17 @@ textarea.editor:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--a
   .sess-side { border-right: 0; border-bottom: 1px solid var(--border); }
 }
 
-.dictation { display: inline-flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.dictation { display: inline-flex; align-items: center; gap: .5rem; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .dictation-btn { min-height: 32px; padding: 0 .75rem; border-radius: var(--r-2); border: 1px solid var(--field); background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .dictation-btn:hover { background: var(--raised-2); }
 .dictation-btn.on { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
 .dictation-status.err, .dictation-status.error { color: var(--bad); }
 .dictation-unsupported { color: var(--muted); }
 .dictation-interim { color: var(--muted); font-style: italic; }
-.dictation-consent { display: block; padding: .6rem; border: 1px solid var(--border-strong); margin-top: .5rem; }
+.dictation-consent { display: block; flex: 1 1 100%; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; padding: .6rem; border: 1px solid var(--border-strong); margin-top: .5rem; }
+.dictation-consent button { min-height: 44px; min-width: 88px; margin: .6rem .75rem 0 0; padding: 0 .9rem; border-radius: var(--r-2); border: 1px solid var(--field); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.dictation-consent button:hover { background: var(--raised-2); }
+.dictation-consent > span { display: block; }
 
 @media (max-width: 1100px) {
   .ws { --right: 280px; --left: 220px; }
@@ -570,3 +573,19 @@ textarea.editor:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--a
 .agent-ready { flex-direction: column; gap: 10px; }
 .agent-ready-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .agent-ready-row > b { min-width: 132px; }
+
+/* Dictated prompt review, and usage limits with their queue. */
+.refine-box { border: 1px solid var(--border-strong); border-radius: var(--r-2); padding: 10px; background: var(--bg-2); min-width: 0; }
+.aot-home-composer .refine-box textarea { min-height: 96px; border: 1px solid var(--field); padding: 6px 9px; background: var(--bg); font-size: 13px; }
+.aot-home-composer .refine-box textarea:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
+.refine-words { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8em; overflow: auto; }
+.lim-card { padding: 0; flex: none; }
+.aot-home .lim-card { margin-top: 16px; }
+.lim-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 8px 12px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.lim-body { padding: 0 12px 12px; }
+.lim-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lim-item { border: 1px solid var(--border); border-radius: var(--r-2); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.lim-item p { margin: 0; }
+.lim-prompt { white-space: pre-wrap; max-height: 4.5em; overflow: auto; }
+.lim-time label { flex: 1 1 200px; min-width: 0; }
+.lim-offer > .grow { flex: 1 1 220px; }

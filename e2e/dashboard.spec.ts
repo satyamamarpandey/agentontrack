@@ -263,6 +263,10 @@ test('settings: theme switches, no cloud sync is offered, export works, and dele
   expect(events[0].type).toBe('project.attached');
   await page.getByRole('button', { name: 'Delete record' }).click();
   await confirmDialog(page);
+  // Settings opens without a project (folders and phone approval live there), so only the record's own controls go.
+  await expect(page.getByRole('button', { name: 'Delete record' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Folders for your phone' })).toBeVisible();
+  await go(page, 'Sessions');
   await expect(page.getByText('No project attached')).toBeVisible();
 });
 

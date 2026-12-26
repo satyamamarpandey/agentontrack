@@ -43,14 +43,14 @@ export function Modal({ label, onClose, wide, testId, onSubmit, children }: { la
 }
 
 /** Every human action goes through this: a fresh code from the companion, typed back, plus the passphrase if enrolled. */
-function HumanDialog({ title, detail, submit, onClose, onDone }: { title: string; detail?: ReactNode; submit: (proof: Record<string, string>) => Promise<unknown>; onClose: () => void; onDone: () => void }) {
+function HumanDialog({ title, detail, project, submit, onClose, onDone }: { title: string; detail?: ReactNode; project?: string; submit: (proof: Record<string, string>) => Promise<unknown>; onClose: () => void; onDone: () => void }) {
   const [ch, setCh] = useState<{ challengeId: string; code: string | null; inTerminal?: boolean; needsPassphrase: boolean } | null>(null);
   const [confirm, setConfirm] = useState('');
   const [passphrase, setPassphrase] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
-  const fresh = useCallback(() => { post('/api/challenge').then(setCh).catch((e) => setError(e.message)); }, []);
+  const fresh = useCallback(() => { post(project ? `/api/challenge?project=${project}` : '/api/challenge').then(setCh).catch((e) => setError(e.message)); }, [project]);
   useEffect(fresh, [fresh]);
   useEffect(() => { ref.current?.focus(); }, [ch]);
   const go = async (e: FormEvent) => {
@@ -86,10 +86,10 @@ function HumanDialog({ title, detail, submit, onClose, onDone }: { title: string
   );
 }
 
-export interface HumanRequest { title: string; detail?: ReactNode; path: string; body?: object }
+export interface HumanRequest { title: string; detail?: ReactNode; path: string; body?: object; /** The project whose passphrase the change needs, when it is not the selected one. */ project?: string }
 export function useHuman(reload: () => void) {
   const [req, setReq] = useState<HumanRequest | null>(null);
-  const dialog = req ? <HumanDialog title={req.title} {...(req.detail ? { detail: req.detail } : {})} submit={(proof) => post(req.path, { ...req.body, ...proof })} onClose={() => setReq(null)} onDone={reload} /> : null;
+  const dialog = req ? <HumanDialog title={req.title} {...(req.detail ? { detail: req.detail } : {})} {...(req.project ? { project: req.project } : {})} submit={(proof) => post(req.path, { ...req.body, ...proof })} onClose={() => setReq(null)} onDone={reload} /> : null;
   return { ask: setReq, dialog };
 }
 

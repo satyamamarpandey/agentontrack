@@ -22,7 +22,7 @@ export NEXT_PUBLIC_FIREBASE_CONFIG='{"apiKey":"demo-key","authDomain":"demo-agen
 export AOT_FIREBASE_EMULATORS=1 AOT_CONFIGURED_BUILD=1
 export PATH="$PWD/.local/jdk/bin:$PATH"
 pnpm build:pages > "$OUT/20-build-configured.txt" 2>&1
-pnpm dlx firebase-tools@15 emulators:exec --only auth,firestore --project demo-agentontrack "pnpm exec playwright test accounts.spec accounts-configured.spec early-access-emulator.spec rules.spec phone.spec phone-new-session.spec phone-personal-link.spec --project=chromium --workers=1 --reporter=line" > "$OUT/raw-emulator.txt" 2>&1
+pnpm dlx firebase-tools@15 emulators:exec --only auth,firestore --project demo-agentontrack "pnpm exec playwright test accounts.spec accounts-configured.spec early-access-emulator.spec rules.spec phone.spec phone-new-session.spec phone-personal-link.spec phone-voice-limits.spec phone-folders.spec --project=chromium --workers=1 --reporter=line" > "$OUT/raw-emulator.txt" 2>&1
 { echo "== emulator"; summary < "$OUT/raw-emulator.txt"; } > "$OUT/30-emulator.txt"
 
 # Leave the plain build in place for anything that runs afterwards.

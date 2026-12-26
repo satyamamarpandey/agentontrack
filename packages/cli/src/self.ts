@@ -5,8 +5,12 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { uninstallHooks } from '@agentontrack/adapters';
 import { agentontrackHome, loadRegistry } from '@agentontrack/core';
+import { autostartDirs, removeAutostart } from './autostart.js';
+import { runningDashboard } from './dashboard-lock.js';
+import { undoProviderRemote } from './remote-cmds.js';
+import { spawnAgent } from './spawn-agent.js';
 
-export const VERSION = '1.0.0-rc.10';
+export const VERSION = '1.0.0-rc.11';
 const REPO = 'satyamamarpandey/agentontrack';
 const win = process.platform === 'win32';
 const appDir = () => join(agentontrackHome(), 'app');
@@ -16,7 +20,7 @@ const statePath = () => join(appDir(), 'install.json');
 const PATH_MARKER = '# agentontrack path';
 /** Everything AgentOnTrack writes in its home folder, for --purge on every system. purge-list.test.ts fails when the code writes a file that is not named here. */
 export const DATA_FOLDERS = ['projects', 'witness'];
-export const DATA_FILES = ['registry.json', 'settings.json', 'feedback.jsonl', 'hook-trust.json', 'agent-connections.json', 'own-agents.json', 'remote.json', 'remote-idem.json'];
+export const DATA_FILES = ['registry.json', 'settings.json', 'feedback.jsonl', 'hook-trust.json', 'agent-connections.json', 'own-agents.json', 'remote.json', 'remote-idem.json', 'remote-audit.jsonl', 'access.json', 'remote-setup.json', 'dashboard.lock', 'start-at-login.command'];
 
 /** A version becomes a folder name, so it must not be able to name anything else. */
 function checkVersion(v: string): string {
@@ -147,6 +151,16 @@ function uninstall(purge: boolean): void {
   // A running program cannot delete itself on Windows, so only the launcher can finish the job.
   if (win && !process.env.AOT_LAUNCHER) throw new Error('On Windows, run this from PowerShell or Command Prompt, so it can finish after the program exits.');
   const say = (s: string) => console.log(s);
+  // First, while remote-setup.json still says what each provider was like before.
+  undoProviderRemote({
+    home: agentontrackHome(), claudeDir: process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), print: say,
+    codex: (args) => {
+      const r = spawnAgent('codex', args, { encoding: 'utf8', timeout: 60_000 });
+      return { ok: r.status === 0, output: (r.error?.message ?? String(r.stderr || r.stdout || '')).trim().split('\n')[0]!.slice(0, 200) };
+    },
+  });
+  // Only the entry that names this home folder, so uninstalling one installation leaves another's alone.
+  for (const p of removeAutostart(process.platform, autostartDirs(agentontrackHome()))) say(`Removed the start-at-login entry ${p}`);
   for (const r of loadRegistry()) {
     if (!existsSync(r.root)) { say(`Skipped ${r.root}: folder is missing, so any hook file there is untouched`); continue; }
     for (const rt of ['claude-code', 'codex'] as const) if (uninstallHooks(rt, r.root)) say(`Removed ${rt} hooks from ${r.root}`);
@@ -205,7 +219,10 @@ export async function runSelf(sub: string | undefined, a: { opt: (n: string) => 
       say(`Now on ${v}. Roll back with: agentontrack self rollback`);
       return;
     }
-    case 'uninstall':
+    case 'uninstall': {
+      // Before anything is changed: a dashboard left running stays linked to the phone while its hooks and files are removed.
+      const running = runningDashboard(agentontrackHome());
+      if (running) throw new Error(`A dashboard is still running (process ${running.pid}, since ${running.startedAt}), so nothing was uninstalled. Close it (Ctrl+C in its window), then run this again.`);
       if (a.has('purge')) {
         const home = agentontrackHome();
         if (home === homedir() || dirname(home) === home) throw new Error(`Refusing to purge ${home}: it is not a folder of ours`);
@@ -213,6 +230,7 @@ export async function runSelf(sub: string | undefined, a: { opt: (n: string) => 
       }
       uninstall(a.has('purge'));
       return;
+    }
     default:
       throw new Error('Usage: agentontrack self status|upgrade [--version v] [--from dir]|rollback|uninstall [--purge]');
   }

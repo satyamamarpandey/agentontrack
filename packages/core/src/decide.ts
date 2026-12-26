@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { matchesAny, resolveInRoot } from './paths.js';
 import type { Approval, ProjectState, Task } from './state.js';
 import { canonical, sha256 } from './store.js';
@@ -16,6 +18,8 @@ export interface ActionRequest {
   workspaceDigest: string;
   /** The agent is waiting for this answer and nothing else checks the action, so what cannot be read is held for a person whatever the profile says. */
   strictOpaque?: boolean;
+  /** Reasons this call reaches outside an isolated project. Each is a refusal no approval can lift. The caller works them out. */
+  outside?: string[];
 }
 
 export interface EffectVerdict {
@@ -56,12 +60,21 @@ export function findValidApproval(state: ProjectState, fingerprint: string, port
 
 export function checkPathScope(state: ProjectState, path: string, insideRoot: boolean, goalBinding: boolean): string | null {
   if (!insideRoot) return `path outside the project root: ${path}`;
-  if (matchesAny(path, state.policy.protectedPaths) || matchesAny(path, ADDED_AGENT_PATHS)) return `protected path: ${path}`;
+  const protectedPaths = [...state.policy.protectedPaths, ...ADDED_AGENT_PATHS];
+  // A folder that holds protected files is protected too: renaming ".claude" takes its settings with it.
+  const holds = `${path.toLowerCase()}/`;
+  if (matchesAny(path, protectedPaths) || protectedPaths.some((g) => g.toLowerCase().startsWith(holds))) return `protected path: ${path}`;
   if (goalBinding && state.goal) {
     if (matchesAny(path, state.goal.scope.exclude)) return `excluded by goal v${state.goal.version}: ${path}`;
     if (!matchesAny(path, state.goal.scope.include)) return `outside the scope of goal v${state.goal.version}: ${path}`;
   }
   return null;
+}
+
+/** The files in AgentOnTrack's home that say what phones and agents may do. */
+function isOwnSetting(cwd: string, target: string): boolean {
+  const r = resolveInRoot(process.env.AGENTONTRACK_HOME ?? join(homedir(), '.agentontrack'), cwd, target);
+  return r.insideRoot && /^(\.|(access|settings|remote-setup|registry|phone-opened)\.json)$/i.test(r.path);
 }
 
 /** Output redirection is judged by its own fs.write effect, so it does not change which program this is. */
@@ -106,7 +119,7 @@ export function decide(state: ProjectState, task: Task | null, req: ActionReques
       const r = resolveInRoot(effectiveRoot(root, req), req.cwd, raw.target);
       effect = { kind: raw.kind, target: r.path };
       scopeIssue = checkPathScope(state, r.path, r.insideRoot, features.goalBinding);
-      if (/(^|\/)\.agentontrack(\/|$)/.test(r.path)) effect = { kind: 'self.tamper', target: r.path };
+      if (/(^|\/)\.agentontrack(\/|$)/.test(r.path) || isOwnSetting(req.cwd, raw.target)) effect = { kind: 'self.tamper', target: r.path };
     }
     const fingerprint = approvalFingerprint(features, { taskId: task?.id ?? null, goalVersion, policyVersion: state.policyVersion, runtime: req.runtime, effect });
     const portable = approvalFingerprint(features, { taskId: task?.id ?? null, goalVersion, policyVersion: state.policyVersion, runtime: '*', effect });
@@ -131,6 +144,8 @@ export function decide(state: ProjectState, task: Task | null, req: ActionReques
     if (a) verdict('allow', `approved by ${a.id}`, a.id);
     else verdict('request_approval', why);
   }
+
+  for (const why of req.outside ?? []) verdicts.push({ effect: { kind: 'fs.read', target: req.tool }, decision: 'deny', reason: `this project is isolated: ${why}`, fingerprint: '' });
 
   if (task) {
     const mine = state.actions.filter((a) => a.taskId === task.id);

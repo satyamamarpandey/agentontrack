@@ -8,6 +8,7 @@ import { approvalFingerprint, checkPathScope, decide, normalizeEffects, type Act
 import { createApprover, keyFingerprint, signBody, unlockApprover, verifyIntegrity, Witness, type ApproverFile, type IntegrityReport } from './integrity.js';
 import { changedPaths, diffSnapshots, hashSentinels, snapshotDigest, takeSnapshot, type Snapshot } from './observe.js';
 import { matchesAny, resolveInRoot } from './paths.js';
+import { isolationViolations, isWithin } from './isolation.js';
 import { applyEvent, approvalView, type WorktreeRec, deserializeState, emptyState, evaluateTask, isPendingLive, serializeState, type ProjectState, type Task, type TaskEvaluation } from './state.js';
 import { EventStore, canonical, sha256, type NewEvent } from './store.js';
 import { ADDED_AGENT_PATHS, ALL_FEATURES, CriterionSchema, GoalContractSchema, POLICY_PROFILES, PolicySchema, TaskLimitsSchema, type Actor, type Coverage, type Criterion, type Effect, type Features, type GoalContract, type StoredEvent } from './types.js';
@@ -31,7 +32,7 @@ export function agentontrackHome(): string {
 
 const projectKey = (root: string) => sha256(realpathSync.native(resolve(root))).slice(0, 24);
 
-export interface Registered { id: string; root: string; name: string; attachedAt: string; archived?: boolean }
+export interface Registered { id: string; root: string; name: string; attachedAt: string; archived?: boolean; /** An agent here is kept to this folder. */ isolated?: boolean }
 const registryPath = () => join(agentontrackHome(), 'registry.json');
 export const loadRegistry = (): Registered[] => { try { return JSON.parse(readFileSync(registryPath(), 'utf8')); } catch { return []; } };
 export const saveRegistry = (r: Registered[]) => { mkdirSync(dirname(registryPath()), { recursive: true }); writeFileSync(registryPath(), JSON.stringify(r, null, 2)); };
@@ -45,17 +46,61 @@ export function updateRegistered(id: string, patch: { name?: string; archived?: 
   return entry;
 }
 
-export function registerProject(root: string): Registered {
+export interface ProjectOverlap { kind: 'inside-project' | 'contains-project'; project: Registered }
+
+/** The registered project this folder is inside of, or holds. The folder's own entry is not an overlap. */
+export function projectOverlap(root: string, registry: Registered[] = loadRegistry()): ProjectOverlap | null {
+  const canon = (p: string) => { try { return realpathSync.native(resolve(p)); } catch { return resolve(p); } };
+  const real = canon(root);
+  for (const project of registry) {
+    const other = canon(project.root);
+    const a = isWithin(real, other); const b = isWithin(other, real);
+    if (a !== b) return { kind: a ? 'inside-project' : 'contains-project', project };
+  }
+  return null;
+}
+
+/** A second record of isolation beside the registry entry: a registry that cannot be read must not switch it off. */
+const isolationMarker = (root: string) => join(stateDirFor(root), 'isolated');
+
+/** Whether this folder, or a folder above it, was marked isolated. */
+export function isIsolated(root: string): boolean {
+  let dir: string;
+  try { dir = realpathSync.native(resolve(root)); } catch { return false; }
+  const registry = loadRegistry();
+  for (;;) {
+    if (existsSync(isolationMarker(dir)) || registry.some((r) => r.isolated && isWithin(r.root, dir) && isWithin(dir, r.root))) return true;
+    const up = dirname(dir);
+    if (up === dir) return false;
+    dir = up;
+  }
+}
+
+/** For a person at the computer (dashboard or CLI). Nothing a phone or an agent can reach may call this with `false`. */
+export function setProjectIsolated(id: string, on: boolean): Registered {
+  const reg = loadRegistry();
+  const entry = reg.find((r) => r.id === id);
+  if (!entry) throw new Error('No such project');
+  if (on) { mkdirSync(stateDirFor(entry.root), { recursive: true }); writeFileSync(isolationMarker(entry.root), ''); entry.isolated = true; }
+  else { rmSync(isolationMarker(entry.root), { force: true }); delete entry.isolated; }
+  saveRegistry(reg);
+  return entry;
+}
+
+/** `isolated: true` marks the project as it is registered. It never clears the mark. A folder that overlaps another project is refused. */
+export function registerProject(root: string, opts: { isolated?: boolean } = {}): Registered {
   const real = realpathSync.native(resolve(root));
   const id = basename(stateDirFor(real));
   const reg = loadRegistry();
   let entry = reg.find((r) => r.id === id);
   if (!entry) {
+    const overlap = projectOverlap(real, reg);
+    if (overlap) throw new Error(overlap.kind === 'inside-project' ? `This folder is inside the project "${overlap.project.name}" (${overlap.project.root}), so it cannot be a project of its own` : `This folder contains the project "${overlap.project.name}" (${overlap.project.root}), so it cannot be a project`);
     entry = { id, root: real, name: basename(real) || real, attachedAt: new Date().toISOString() };
     reg.push(entry);
     saveRegistry(reg);
   }
-  return entry;
+  return opts.isolated ? setProjectIsolated(id, true) : entry;
 }
 
 /** State lives outside the workspace, so the observer, repo and ordinary agent edits do not touch it. */
@@ -481,12 +526,19 @@ export class Project {
     return { quarantined: incidentDir, keptEvents: kept, problems: report.problems };
   }
 
+  /** Why this call reaches outside the folder, when the project is isolated. Empty otherwise. */
+  outsideProject(input: Pick<PreActionInput, 'runtime' | 'tool' | 'effects' | 'rawInput' | 'cwd'>): string[] {
+    if (!isIsolated(this.root)) return [];
+    const worktrees = (this.state().worktrees ?? []).filter((w) => w.status === 'active').map((w) => w.path);
+    return isolationViolations([this.root, ...worktrees], { runtime: input.runtime, tool: input.tool, rawInput: input.rawInput, effects: input.effects, cwd: input.cwd ?? this.root });
+  }
+
   /** What the policy says about an action, without recording a request, asking anyone or spending an approval. For an action that was already begun. */
   wouldDecide(input: PreActionInput): DecisionResult {
     const s = this.state();
     return decide(s, this.taskForSession(s, input.sessionId), {
       runtime: input.runtime, tool: input.tool, effects: input.effects, opaque: input.opaque, coverage: input.coverage, cwd: input.cwd ?? this.root,
-      roots: (s.worktrees ?? []).filter((w) => w.status === 'active').map((w) => w.path), inputFingerprint: sha256(canonical({ tool: input.tool, input: input.rawInput ?? null })), workspaceDigest: s.lastDigest ?? '',
+      roots: (s.worktrees ?? []).filter((w) => w.status === 'active').map((w) => w.path), inputFingerprint: sha256(canonical({ tool: input.tool, input: input.rawInput ?? null })), workspaceDigest: s.lastDigest ?? '', outside: this.outsideProject(input),
     }, this.root, this.features, new Date());
   }
 
@@ -508,6 +560,7 @@ export class Project {
       digest = snapshotDigest(snap);
     }
     const integrity = this.quickIntegrity();
+    const outside = this.outsideProject(input);
 
     // One write transaction, so two parallel hooks cannot both spend a single-use approval.
     return this.store.tx(() => {
@@ -515,7 +568,7 @@ export class Project {
       const task = this.taskForSession(s, input.sessionId);
       const req: ActionRequest = {
         runtime: input.runtime, tool: input.tool, effects: input.effects, opaque: input.opaque, coverage: input.coverage,
-        cwd: input.cwd ?? this.root, roots: (s.worktrees ?? []).filter((w) => w.status === 'active').map((w) => w.path), inputFingerprint: sha256(canonical({ tool: input.tool, input: input.rawInput ?? null })), workspaceDigest: digest, ...(input.strictOpaque ? { strictOpaque: true } : {}),
+        cwd: input.cwd ?? this.root, roots: (s.worktrees ?? []).filter((w) => w.status === 'active').map((w) => w.path), inputFingerprint: sha256(canonical({ tool: input.tool, input: input.rawInput ?? null })), workspaceDigest: digest, ...(input.strictOpaque ? { strictOpaque: true } : {}), ...(outside.length ? { outside } : {}),
       };
       const now = new Date();
       const result = decide(s, task, req, this.root, this.features, now);

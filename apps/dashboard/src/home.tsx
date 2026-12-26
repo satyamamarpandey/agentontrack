@@ -1,7 +1,9 @@
 import { useMemo, useState, type KeyboardEvent } from 'react';
-import { get, isDemo, post, postStart } from './api';
+import { get, isDemo, post, postStart, refinePrompt } from './api';
 import { Icon } from './icons';
 import { DictationButton } from './dictation';
+import { useRefineStep } from './refine';
+import { LimitsCard, QueueControl, queueTask, useUsageLimits } from './usage-limits';
 import { DEFAULT_LIMITS, LimitFields, limitsBody, type RunLimits } from './limits';
 import { mayUseCredits, useDiscovery } from './model-field';
 import { useLoad } from './ui';
@@ -72,14 +74,16 @@ export function Home({
     setConnecting(true); setError('');
     try { await post(`/api/agents/${r.id}/connect`); runtimes.reload(); } catch (e) { setError(`Could not connect ${r.name}: ${e instanceof Error ? e.message : 'try the Agents screen'}`); } finally { setConnecting(false); }
   };
-  const send = async () => {
-    if (cannotSend) return;
-    if (prompt.trimStart().startsWith('-')) { setError('A prompt cannot begin with a hyphen.'); return; }
+  const usage = useUsageLimits(tick);
+  const cannotQueue = busy || !prompt.trim() || !validProject || isDemo();
+  const start = async (text: string) => {
+    if (cannotSend) return false;
+    if (text.trimStart().startsWith('-')) { setError('A prompt cannot begin with a hyphen.'); return false; }
     setBusy(true); setError('');
     try {
       const r = await postStart<{ sessionId: string }>('/api/agent-sessions', {
         runtime: selectedRuntime,
-        prompt: prompt.trim(),
+        prompt: text.trim(),
         ...(model ? { model } : {}),
         policy: mode,
         ...limitsBody(limits, !!selected?.dollarCap),
@@ -89,10 +93,27 @@ export function Home({
       onStarted(r.sessionId);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The session could not start.');
+      return false;
+    } finally { setBusy(false); }
+    return true;
+  };
+  const queue = async (text: string) => {
+    if (cannotQueue) return false;
+    if (text.trimStart().startsWith('-')) { setError('A prompt cannot begin with a hyphen.'); return false; }
+    setBusy(true); setError('');
+    try {
+      await queueTask(selectedProject, { runtime: selectedRuntime, prompt: text.trim(), policy: mode, autoStart: !!usage.view?.autoStart });
+      setPrompt('');
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'The task could not be queued.');
+      return false;
     } finally { setBusy(false); }
   };
+  const step = useRefineStep({ text: prompt, runtime: selectedRuntime, refine: refinePrompt, actions: { start: { verb: 'Start', send: start }, queue: { verb: 'Queue', send: queue } } });
+  const send = () => { if (!cannotSend) void step.submit('start'); };
   const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void send(); }
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); send(); }
   };
   return (
     <div className="aot-home" data-testid="home-screen">
@@ -109,9 +130,10 @@ export function Home({
             <button className="btn primary" onClick={onProjects}>Add a project</button>
           </section>
         ) : (
-          <form className="aot-home-composer" aria-label="Start an AI agent task" data-testid="home-composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+          <form className="aot-home-composer" aria-label="Start an AI agent task" data-testid="home-composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
             <label className="sr-only" htmlFor="aot-home-prompt">What should your agent do?</label>
             <textarea id="aot-home-prompt" name="home-prompt" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={key} placeholder="Ask your agent to build, fix, research, or review something…" />
+            {step.panel}
             {error ? <p className="alert bad" role="alert">{error}</p> : null}
             <div className="aot-home-tools">
               <label className="aot-home-picker">Project
@@ -132,8 +154,9 @@ export function Home({
                   {models.map((m) => <option key={m.id} value={m.id}>{m.id}{m.entitlement === 'worked' ? ' · tested' : ' · availability unverified'}</option>)}
                 </select>
               </label>
-              <button type="submit" className="btn primary aot-home-send" disabled={cannotSend} data-testid="home-start">{busy ? 'Starting…' : 'Start'} <Icon name="play" size={14} /></button>
+              <button type="submit" className="btn primary aot-home-send" disabled={cannotSend || step.pending} data-testid="home-start">{busy ? 'Starting…' : 'Start'} <Icon name="play" size={14} /></button>
             </div>
+            <QueueControl view={usage.view} runtime={selectedRuntime} disabled={cannotQueue || step.pending} onQueue={() => void step.submit('queue')} />
             {needsCredits ? <label className="aot-home-credits"><input type="checkbox" checked={acceptCredits} onChange={(e) => setAcceptCredits(e.target.checked)} /> This model may charge additional usage credits. I agree for this run only.</label> : null}
             <details className="aot-home-more">
               <summary>More options</summary>
@@ -172,14 +195,16 @@ export function Home({
             {selected && selected.canStart && !isDemo() ? <p className="aot-home-state" data-testid="home-agent-state">{selected.name}: installed · {selected.authenticated === true ? 'signed in' : 'sign-in not checked'} · connected to this project · ready to run</p> : null}
             <div className="aot-home-hint">
               <span>{isDemo() ? 'Demo mode cannot start real agents.' : runtimes.data === null && !runtimes.error ? 'Checking which agents are ready on this computer…' : !selected?.canStart ? 'Connect an agent to start.' : !validProject ? 'Choose an available project.' : 'Ctrl or Cmd + Enter to start. Consequential actions require approval.'}</span>
-              <div className="aot-home-mic"><DictationButton onText={(text) => setPrompt((p) => p + (p && !/\s$/.test(p) ? ' ' : '') + text)} /></div>
+              <div className="aot-home-mic"><DictationButton onText={(text) => { step.markVoiced(); setPrompt((p) => p + (p && !/\s$/.test(p) ? ' ' : '') + text); }} /></div>
             </div>
           </form>
         )}
 
         {projects.length > 0 ? <div className="aot-home-starters" aria-label="Example prompts" data-testid="home-starters">
-          {STARTERS.map((s) => <button key={s} type="button" onClick={() => setPrompt(s)}>{s}</button>)}
+          {STARTERS.map((s) => <button key={s} type="button" onClick={() => { step.clearVoiced(); setPrompt(s); }}>{s}</button>)}
         </div> : null}
+
+        <LimitsCard view={usage.view} error={usage.error} />
 
         <div className="aot-home-quick" aria-label="Quick actions">
           {recent[0] ? <button onClick={() => onSessions(recent[0]!.id)} data-testid="home-continue"><Icon name="play" size={15} /> Continue last session</button> : null}

@@ -53,13 +53,14 @@ Installing a different version: run `install.sh --version <x.y.z>`, or on Window
 
 | Feature | Status |
 |---|---|
-| Phone control and sign-in (Firebase) | **Switched off in this build.** The phone page says "Phone access is not switched on" and contacts nothing. Tested against local emulators only. Do not rely on it |
+| Phone control and sign-in (Firebase) | **Experimental.** Needs an invited account on the website: you link the computer from the website's dashboard, which supplies the account settings (the downloads hold none), and approve each phone at the computer. Tested against local emulators only, not on a physical phone. Do not rely on it |
 | Voice dictation | Uses your browser's speech service where there is one. Not verified with a real microphone |
 | Attachments | Claude Code read an image and a PDF in one real trial each. Codex has no PDF input; Codex images not run live |
 | Claude Code / Codex parity | **Not complete**: no fork, effort choice, steering or queueing, native audio, compaction control or subagent management |
-| Anything that starts several runs after one click (continue over phases, repeat until checks pass, one-click build-then-review), and unattended runs | **Refused by the program** for any agent signed in with a subscription. Allowed only with your own API key in paid API mode and a time-limited grant made with the terminal code. Starting the build and then a review yourself (`Review this run`) is allowed |
-| Phone-started runs | Refused unless a separate setting is on; phone control is off in this build |
-| Provider terms | Not fully settled; see `docs/provider-terms.md` in the source repository. Use it with your own login, one run at a time |
+| Anything that starts several runs after one click (continue over phases, repeat until checks pass, one-click build-then-review), and unattended runs except Auto-start (next row) | **Refused by the program** for any agent signed in with a subscription. Allowed only with your own API key in paid API mode and a time-limited grant made with the terminal code. Starting the build and then a review yourself (`Review this run`) is allowed |
+| Auto-start (added in 1.0.0-rc.11) | Off by default. When you turn it on, a task you queued starts once, with nobody there, when the usage limit resets, on your subscription login or key. No provider has confirmed this is allowed on a subscription; the risk is yours |
+| Phone-started runs | Refused unless a separate setting is on. Phone control is experimental |
+| Provider terms | Not fully settled; see `docs/provider-terms.md` in the source repository. Use it with your own login, one run at a time. With Auto-start on, a run can start while you are away |
 | Codex | Works with limits. Codex fails open if its hook program is missing; start it with `agentontrack run codex`, which refuses unless the hook answers. Run against a real Codex on one Windows machine only |
 | Claude Code | Best tested. Real runs on one Windows machine only |
 | Linux, macOS | Install, upgrade, rollback and uninstall are tested on real runners. Real-agent runs there are **NOT TESTED** |

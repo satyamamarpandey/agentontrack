@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { acceptHandoff2, buildHandoff, computeAnalytics, listHandoffs, loadHandoff, loadRegistry, planWorkflow, Project, registerProject, renderHandoffMarkdown, saveHandoff, updateRegistered, validateHandoff, verifyHandoffFile, type Registered } from '@agentontrack/core';
-import { failoverOptions, PROVIDERS, providerInstalled, providerSelfTest, runtimeFacts } from '@agentontrack/adapters';
+import { acceptHandoff2, buildHandoff, computeAnalytics, listHandoffs, loadHandoff, loadRegistry, planWorkflow, Project, registerProject, removeRegistered, renderHandoffMarkdown, saveHandoff, updateRegistered, validateHandoff, verifyHandoffFile, type Registered } from '@agentontrack/core';
+import { failoverOptions, PROVIDERS, providerInstalled, providerSelfTest, runtimeFacts, uninstallHooks } from '@agentontrack/adapters';
+import { assertRegistrable } from './registrable.js';
 
 /**
  * The commands that make the terminal a peer of the website and the editors. Each one reads or changes the same record, through the same
@@ -15,6 +16,7 @@ export interface Ctx {
   opt: (name: string) => string | undefined;
   has: (name: string) => boolean;
   human: (p: Project, action: string) => Promise<unknown>;
+  confirm: (action: string) => Promise<void>;
   withProject: <T>(fn: (p: Project) => T | Promise<T>) => Promise<T>;
   print: (v: unknown) => void;
 }
@@ -45,7 +47,7 @@ export function resolveProject(ref: string): Registered {
 }
 
 const COMMANDS: Record<string, string[]> = {
-  project: ['list', 'add', 'open', 'rename', 'archive', 'unarchive'], agents: ['list', 'connect', 'disconnect'], team: ['show', 'set', 'plan'], worktree: ['create', 'list', 'status', 'commit', 'conflicts', 'preview', 'merge', 'discard'],
+  project: ['list', 'add', 'open', 'rename', 'archive', 'unarchive', 'remove'], agents: ['list', 'connect', 'disconnect'], team: ['show', 'set', 'plan'], worktree: ['create', 'list', 'status', 'commit', 'conflicts', 'preview', 'merge', 'discard'],
   handoff: ['create', 'list', 'show', 'accept', 'verify-file'], failover: [], usage: [], completion: ['bash', 'zsh', 'powershell'],
 };
 
@@ -80,6 +82,7 @@ export async function workspaceCommand(cmd: string | undefined, sub: string | un
       } else if (sub === 'add') {
         const path = arg ?? ctx.root;
         if (!existsSync(path)) throw new Error(`No such folder: ${path}`);
+        assertRegistrable(path);
         print(registerProject(path));
       } else if (sub === 'open') {
         if (!arg) throw new Error('Usage: agentontrack project open <name|id|path>');
@@ -93,7 +96,20 @@ export async function workspaceCommand(cmd: string | undefined, sub: string | un
         if (!arg) throw new Error(`Usage: agentontrack project ${sub} <name|id>${sub === 'rename' ? ' --name "New name"' : ''}`);
         const r = resolveProject(arg);
         if (sub === 'rename') { const name = opt('name'); if (!name) throw new Error('Give --name'); print(updateRegistered(r.id, { name })); } else print(updateRegistered(r.id, { archived: sub === 'archive' }));
-      } else throw new Error('Usage: agentontrack project list|add|open|rename|archive|unarchive');
+      } else if (sub === 'remove') {
+        if (!arg) throw new Error('Usage: agentontrack project remove <name|id>');
+        const r = resolveProject(arg);
+        const action = `Take "${r.name}" (${r.root}) off the project list. Its files and record stay; AgentOnTrack's hooks in it are removed`;
+        if (existsSync(r.root)) {
+          const p = new Project(r.root);
+          try { await human(p, action); } finally { p.close(); }
+          // First, so a hook file that cannot be changed leaves the project listed, where uninstall still finds it.
+          for (const rt of ['claude-code', 'codex'] as const) uninstallHooks(rt, r.root);
+          for (const a of Object.values(PROVIDERS)) if (providerInstalled(a, r.root)) a.uninstall(r.root);
+        } else await ctx.confirm(action);
+        removeRegistered(r.id);
+        print(`Removed "${r.name}" from the project list. No project files were deleted.`);
+      } else throw new Error('Usage: agentontrack project list|add|open|rename|archive|unarchive|remove');
       return true;
     }
 

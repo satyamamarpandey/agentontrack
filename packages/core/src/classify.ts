@@ -20,11 +20,12 @@ function stripHeredocs(command: string): { text: string; dynamicBody: boolean } 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     out.push(line.replace(/<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/g, ''));
-    for (const m of line.matchAll(/<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/g)) {
+    for (const m of line.matchAll(/<<(-?)\s*(['"]?)([A-Za-z_][\w-]*)\2/g)) {
       let j = i + 1;
-      while (j < lines.length && lines[j]!.trim() !== m[2]) {
+      // Only the exact line ends the text, as in the shell: " EOF" is still part of it.
+      while (j < lines.length && (m[1] ? lines[j]!.replace(/^\t+/, '') : lines[j]!).replace(/\r$/, '') !== m[3]) {
         // An unquoted heredoc expands $(...) and backticks, so that part is still code.
-        if (!m[1] && /\$\(|`/.test(lines[j]!)) dynamicBody = true;
+        if (!m[2] && /\$\(|`/.test(lines[j]!)) dynamicBody = true;
         j++;
       }
       i = j;
@@ -137,6 +138,55 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'powershell', 'pwsh']);
 const PREFIXES = new Set(['sudo', 'command', 'time', 'nohup', 'nice', 'exec', 'env', 'xargs', 'busybox']);
 const STATE_REF = /(^|[\\/\s"'=])\.agentontrack([\\/\s"']|$)/;
 const SELF_CMD = /\b(agentontrack|aot)(\.js|\.cmd)?\b\s+(approve|deny|revoke|goal|policy|task|ack|accept|uninstall|dashboard|approver|audit|anchor|self)\b/i;
+const SELF_VERBS = new Set('approve deny revoke goal policy task ack accept uninstall dashboard approver audit anchor self access remote'.split(' '));
+/** Words that may stand in front of the program being run. */
+const RUNNERS = new Set('node npx npm pnpm yarn bun bunx exec x dlx run sudo env command time nohup nice timeout stdbuf setsid script winpty unbuffer xargs call start start-process saps cmd bash sh zsh dash powershell pwsh & .'.split(' '));
+/** AgentOnTrack's command line by any of its names: the launcher, the package, or the script the launcher starts. */
+const LAUNCHER = /^(?:@agentontrack\/cli|(?:.*\/)?(?:agentontrack|aot))(?:@[\w.^~*-]+)?$|(?:^|\/)(?:agentontrack|aot)\.(?:js|mjs|cmd|exe|ps1|bat)$|(?:^|\/)cli\.mjs$|(?:^|\/)cli\/dist\/index\.js$/i;
+
+/** Script names any project may have of its own. They count only when the path is AgentOnTrack's. */
+const GENERIC = /(?:^|\/)(?:cli\.mjs|cli\/dist\/index\.js)$/i;
+function ownScript(token: string, text: string): boolean {
+  const t = token.toLowerCase().replace(/^(\.\/)+/, '');
+  // By its path: the package or folder name, an installed version (the home folder may have been moved), or a cd into it first.
+  if (t.includes('agentontrack') || /(^|\/)app\/(current|versions\/[^/]+)\/lib\/cli\.mjs$/.test(t) || /(^|[\s;&|])(cd|chdir|pushd|sl|set-location)\s[^;&|\n]*agentontrack/i.test(text)) return true;
+  // By being the command line that is running now.
+  const self = (process.argv[1] ?? '').replace(/\\/g, '/').toLowerCase();
+  return self === t || (t.endsWith('cli/dist/index.js') && self.endsWith(`/${t}`));
+}
+
+/** Whether the command runs that command line to change what is allowed, however the program is spelled. */
+function runsSelf(command: string): boolean {
+  const unquoted = command.replace(/["'`^]/g, '');
+  // A backslash is read both as a Windows separator and as a shell escape.
+  for (const text of [unquoted.replace(/\\/g, '/'), unquoted.replace(/\\/g, '')]) {
+    for (const piece of text.split(/[;|\n(){}]|&&/)) {
+      const t = piece.split(/[\s,]+/).filter(Boolean);
+      for (let i = 0; i < t.length; i++) {
+        if (!LAUNCHER.test(t[i]!) || (GENERIC.test(t[i]!) && !ownScript(t[i]!, text))) continue;
+        let j = i + 1;
+        while (j < t.length && t[j]!.startsWith('-')) j += /^--(root|project)$/.test(t[j]!) ? 2 : 1;
+        const verb = (t[j] ?? '').toLowerCase();
+        const next = (t[j + 1] ?? '').toLowerCase();
+        if ((verb === 'access' && /^(add|remove)$/.test(next)) || (verb === 'remote' && /^(setup|off|providers)$/.test(next))) return true;
+        // Otherwise the name has to be what runs, not a folder or a word handed to something else.
+        const runs = /\.[a-z0-9]+$/i.test(t[i]!) || t.slice(0, i).every((w) => w.startsWith('-') || /^(\/[a-z]|\d+[smhd]?|\w+=.*)$/i.test(w) || RUNNERS.has(w.toLowerCase()) || RUNNERS.has(headOf(w)));
+        if (runs && (SELF_VERBS.has(verb) || /[$%]/.test(verb) || (!verb && t.slice(0, i).includes('xargs')))) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** A settings file of an AgentOnTrack home that was moved with AGENTONTRACK_HOME. The default home is matched by its name. */
+function namesOwnSettings(command: string): boolean {
+  if (!/(access|settings|remote-setup|registry|phone-opened)\.json/i.test(command)) return false;
+  if (/(\$\{?|\$env:|%)AGENTONTRACK_HOME/i.test(command)) return true;
+  const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase();
+  const home = process.env.AGENTONTRACK_HOME;
+  return !!home && norm(command).replace(/(^|[\s"'=>])\/([a-z])\//g, '$1$2:/').includes(norm(home));
+}
+
 const PAYMENT = /api\.stripe\.com|api\.paypal\.com|api\.squareup\.com|api\.adyen\.com/i;
 
 const SHELL_KEYWORDS = new Set(['do', 'then', 'else', 'elif', 'if', 'while', 'until', '{', '}', '!']);
@@ -230,7 +280,7 @@ function classifySegment(seg: Segment, cwdPrefix: string, out: Effect[]): boolea
       else if (!a.length) { add('exec.opaque'); return true; }
       return opaque;
     }
-    case 'mv': case 'move': case 'move-item': case 'ren': case 'rename-item':
+    case 'mv': case 'move': case 'move-item': case 'mi': case 'ren': case 'rename': case 'rename-item': case 'rni':
       for (const p of a) addPath('fs.write', p);
       if (!a.length) { add('exec.opaque'); return true; }
       return opaque;
@@ -249,6 +299,10 @@ function classifySegment(seg: Segment, cwdPrefix: string, out: Effect[]): boolea
       else for (const p of a.slice(start, cmd.endsWith('-content') || cmd === 'out-file' ? start + 1 : undefined)) addPath('fs.write', p);
       return opaque;
     }
+    case 'robocopy':
+      if (rest.some((x) => /^\/{1,2}(mov|move|mir|purge)$/i.test(x))) for (const p of a.filter((x) => !/^\/{1,2}[a-z]+(:.*)?$/i.test(x)).slice(0, 2)) addPath('fs.write', p);
+      add('exec.opaque');
+      return true;
     case 'tee': for (const p of a) addPath('fs.write', p); return opaque;
     case 'sed':
       if (f.some((x) => x.startsWith('-i') || x === '--in-place')) for (const p of a.slice(1)) addPath('fs.write', p);
@@ -307,6 +361,8 @@ function classifySegment(seg: Segment, cwdPrefix: string, out: Effect[]): boolea
       if (!KNOWN_GIT.has(verb) && !READ_ONLY_GIT.has(verb)) { add('exec.dynamic'); return true; }
       if ((verb === 'reset' && g.includes('--hard')) || verb === 'clean' || (verb === 'checkout' && g.includes('--')) || verb === 'restore') { add('vcs.discard'); return opaque; }
       if (READ_ONLY_GIT.has(verb)) return opaque;
+      // git mv and git rm move and remove files like any other command.
+      if (verb === 'mv' || verb === 'rm') for (const p of g.slice(1).filter((x) => !x.startsWith('-'))) addPath('fs.write', p);
       add('vcs.local');
       return opaque;
     }
@@ -399,7 +455,7 @@ export function classifyCommand(command: string): Classification {
   if (command.length > MAX_COMMAND_CHARS) return tooLong(command);
   const { text: withoutBodies, dynamicBody } = stripHeredocs(command);
   if (withoutBodies.length > MAX_CLASSIFIED_CHARS) return tooLong(command);
-  if (STATE_REF.test(command) || SELF_CMD.test(command)) effects.push({ kind: 'self.tamper', target: command });
+  if (STATE_REF.test(command) || SELF_CMD.test(command) || runsSelf(command) || namesOwnSettings(command)) effects.push({ kind: 'self.tamper', target: command });
   const { segments, substitution: sub0 } = lex(withoutBodies);
   const substitution = sub0 || dynamicBody;
   if (substitution) {

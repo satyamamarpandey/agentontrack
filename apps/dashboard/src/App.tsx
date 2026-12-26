@@ -7,6 +7,7 @@ import { Icon, Logo, type IconName } from './icons';
 import { Palette, type Command } from './palette';
 import { Results } from './results';
 import { PhoneAccessCard } from './remote';
+import { FolderAccessCard } from './access';
 import { PhoneButton } from './phone-pop';
 import { TelemetryCard } from './telemetry';
 import { Badge, Empty, Loading, Page, useLoad } from './ui';
@@ -16,6 +17,7 @@ import { SessionsPane } from './sessions';
 import { shortTitle, STATUS_INFO, statusOf } from './sessions-model';
 import { currentProject, downloadExport, forgetSession, get, isDemo, leaveDemo, post, resumeSession, setProject, subscribe } from './api';
 import { ChartFrame, fmt, fmtMs, HBars, Provenance, StackedBars, Stat } from './charts';
+import { opensWithoutProject } from './screens';
 
 const SCREENS = ['Home', 'Projects', 'Goals', 'Sessions', 'Workspace', 'Agents', 'Approvals', 'Safety', 'Evidence', 'Overview', 'Usage', 'Results', 'Comparisons', 'Evaluations', 'Environment', 'Settings', 'Feedback'] as const;
 /** Six places to go. The detail that most people never need sits one tab inside, not in the main list. */
@@ -422,11 +424,11 @@ function Feedback() {
   );
 }
 
-function SettingsPage({ theme, setTheme, onUnpair, reloadShell }: { theme: string; setTheme: (t: string) => void; onUnpair: () => void; reloadShell: Reload }) {
-  const { data, error, reload } = useLoad(() => get('/api/settings'), []);
+function SettingsPage({ hasProject, theme, setTheme, onUnpair, reloadShell }: { hasProject: boolean; theme: string; setTheme: (t: string) => void; onUnpair: () => void; reloadShell: Reload }) {
+  const { data, error, reload } = useLoad<any>(() => (hasProject ? get('/api/settings') : Promise.resolve({})), [hasProject]);
   const { ask, dialog } = useHuman(() => reloadShell());
   const [msg, setMsg] = useState('');
-  if (!data) return <Loading error={error} />;
+  if (!data || (hasProject && !data.sessions)) return <Loading error={error} />;
   const save = async (body: object) => { setMsg(''); try { await post('/api/settings', body); reload(); } catch (e) { setMsg((e as Error).message); } };
   return (
     <Page title="Settings" intro="Local-only. Nothing here leaves this computer unless you switch on one of the cloud features below, and each of them says exactly what it would send.">
@@ -436,7 +438,9 @@ function SettingsPage({ theme, setTheme, onUnpair, reloadShell }: { theme: strin
         <h2>Appearance</h2>
         <div className="row" role="group" aria-label="Theme">{['dark', 'light'].map((t) => <button key={t} className={`chip ${theme === t ? 'on' : ''}`} aria-pressed={theme === t} onClick={() => setTheme(t)}>{t}</button>)}</div>
       </section>
+      <FolderAccessCard />
       <PhoneAccessCard />
+      {hasProject ? <>
       <TelemetryCard consent={!!data.telemetry} setConsent={(on) => void save({ telemetry: on })} />
       <section className="card stack">
         <h2>This browser and others</h2>
@@ -451,6 +455,7 @@ function SettingsPage({ theme, setTheme, onUnpair, reloadShell }: { theme: strin
           <button className="btn danger" onClick={() => ask({ title: 'Delete this project\'s AgentOnTrack record', detail: <p className="alert warn">This removes the local record, witness and evidence for this project. Your project files are not touched. It cannot be undone.</p>, path: '/api/data/delete' })}>Delete record</button>
         </div>
       </section>
+      </> : null}
     </Page>
   );
 }
@@ -478,10 +483,11 @@ export function App() {
   const bump = useCallback(() => setTick((t) => t + 1), []);
   // Connected once, then silent for a while: say so with a way forward, instead of a workspace that looks empty.
   useEffect(() => {
-    if (live || isDemo() || !paired) { setOffline(false); return undefined; }
+    // With no project there is no record to stream, so silence says nothing about the computer.
+    if (live || isDemo() || !paired || projects?.length === 0) { setOffline(false); return undefined; }
     const t = setTimeout(() => setOffline(true), 6000);
     return () => clearTimeout(t);
-  }, [live, paired]);
+  }, [live, paired, projects?.length]);
   const [palette, setPalette] = useState(false);
   const [extra, setExtra] = useState<Command[]>([]);
 
@@ -542,7 +548,7 @@ export function App() {
   let body: ReactNode = <Loading />;
   if (route && projects) {
     body = <ProjectDetail key={route.id} route={route} projects={projects} tick={tick} onTab={(tab) => setRoute({ id: route.id, tab })} onBack={() => go('Projects')} open={setOpen} go={(s) => go(s as Screen)} />;
-  } else if (projects && projects.length === 0 && !['Home', 'Projects'].includes(screen)) {
+  } else if (projects && projects.length === 0 && !opensWithoutProject(screen)) {
     body = <Empty>No project attached. <button className="link" onClick={() => go('Projects')}>Attach one</button></Empty>;
   } else if (projects) {
     body = {
@@ -562,7 +568,7 @@ export function App() {
       Evaluations: <Evaluations />,
       Environment: <Environment />,
       Feedback: <Feedback />,
-      Settings: <SettingsPage theme={theme} setTheme={setThemeState} onUnpair={() => setPaired(false)} reloadShell={loadProjects} />,
+      Settings: <SettingsPage hasProject={projects.length > 0} theme={theme} setTheme={setThemeState} onUnpair={() => setPaired(false)} reloadShell={loadProjects} />,
     }[screen];
   }
   return (
@@ -579,7 +585,7 @@ export function App() {
           ); })}
         </nav>
         <RailRecents tick={tick} onOpen={(id) => { setSessionToOpen(id); go('Sessions'); }} />
-        <p className="live small" role="status" data-testid="live-status"><i className={live ? 'on' : ''} />{isDemo() ? 'Demo: not connected' : live ? 'Live: local record' : 'Reconnecting…'}</p>
+        <p className="live small" role="status" data-testid="live-status"><i className={live ? 'on' : ''} />{isDemo() ? 'Demo: not connected' : live ? 'Live: local record' : projects?.length === 0 ? 'No project yet' : 'Reconnecting…'}</p>
         {isDemo() ? <button className="btn small" onClick={() => { leaveDemo(); history.replaceState(null, '', location.pathname); setPaired(false); }}>Pair with my companion</button> : null}
       </aside>
       <header className="topbar">

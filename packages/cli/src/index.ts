@@ -5,12 +5,18 @@ import { randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
-import { approvalView, checkAnchor, isPendingLive, PhasePlanSchema, phaseViews, planSha, Project, pushAnchor, registerProject, routeIntent, suggestNext, type ProjectState } from '@agentontrack/core';
+import { homedir } from 'node:os';
+import { agentontrackHome, loadRegistry, approvalView, checkAnchor, isPendingLive, PhasePlanSchema, phaseViews, planSha, Project, pushAnchor, registerProject, routeIntent, suggestNext, type ProjectState } from '@agentontrack/core';
 import { spawnAgent } from './spawn-agent.js';
 import { adoptHookTrust, coverageFor, handleHookSafely, handleProviderHookSafely, installMcpClient, isProvider, MCP_CLIENTS, perplexityMcpConfig, PROVIDERS, providerInstalled, providerSelfTest, hermesHookConfig, hookSelfTest, hooksInstalled, installHooks, probeLocalModel, uninstallHooks, discoverModels, type RuntimeId } from '@agentontrack/adapters';
 import { runSelf, stableCommand, VERSION } from './self.js';
 import { resolveProject, workspaceCommand } from './workspace-cmds.js';
 import { planProjectFiles, applyProjectFiles } from './init.js';
+import { autostartDirs } from './autostart.js';
+import { lockDashboard } from './dashboard-lock.js';
+import { assertRegistrable } from './registrable.js';
+import { keepAwakeWhile } from './keep-awake.js';
+import { accessCommand, loadSetup, remoteCommand, type RemoteContext } from './remote-cmds.js';
 
 // github.io redirects to the account's custom domain, so that domain is the only origin a browser reports.
 const PUBLIC_SITE_ORIGINS = ['https://pandeysatyam.com'];
@@ -45,6 +51,33 @@ async function confirm(action: string): Promise<void> {
   const answer = await rl.question(`${action}\nType ${code} to confirm: `);
   rl.close();
   if (answer.trim() !== code) { console.error('Not confirmed.'); process.exit(3); }
+}
+
+async function askYesNo(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await rl.question(question);
+  rl.close();
+  return /^\s*y(es)?\s*$/i.test(answer);
+}
+
+async function remoteContext(): Promise<RemoteContext> {
+  const { loadAccess, addRoot, removeRoot, blockedReason } = await import('@agentontrack/companion');
+  const home = agentontrackHome();
+  const known = loadRegistry().filter((r) => !r.archived && existsSync(r.root)).map((r) => r.root);
+  const here = known.find((r) => resolve(r).toLowerCase() === resolve(root).toLowerCase());
+  const stable = (p: string) => p.replace(/\\/g, '/').replace(/\/app\/versions\/[^/]+\//, '/app/current/');
+  return {
+    home, platform: process.platform, dirs: autostartDirs(home), claudeDir: process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
+    access: { loadAccess: () => loadAccess(), addRoot: (p) => addRoot(p), removeRoot: (p) => removeRoot(p), blockedReason: (p) => blockedReason(p) },
+    node: stable(process.execPath), cli: stable(realpathSync.native(fileURLToPath(import.meta.url))),
+    projects: here ? [here, ...known.filter((r) => r !== here)] : known,
+    installed: (bin) => !!toolVersion(`${bin} --version`),
+    codex: (args) => {
+      const r = spawnAgent('codex', args, { encoding: 'utf8', timeout: 60_000 });
+      return { ok: r.status === 0, output: (r.error?.message ?? String(r.stderr || r.stdout || '')).trim().split('\n')[0]!.slice(0, 200) };
+    },
+    requireTty, ask: askYesNo, print,
+  };
 }
 
 async function askSecret(prompt: string): Promise<string> {
@@ -123,7 +156,7 @@ const nativeRuntime = (r: string | undefined) => {
   return r;
 };
 
-const ALL_COMMANDS = ['setup', 'doctor', 'providers', 'mcp-config', 'research', 'run', 'init', 'sync-docs', 'install', 'uninstall', 'status', 'dashboard', 'approver', 'goal', 'decision', 'policy', 'task', 'approvals', 'approve', 'deny', 'revoke', 'ack', 'verify', 'audit', 'anchor', 'probe', 'suggest', 'models', 'next', 'mcp', 'hook', 'self', 'version'];
+const ALL_COMMANDS = ['setup', 'doctor', 'providers', 'mcp-config', 'research', 'run', 'init', 'sync-docs', 'install', 'uninstall', 'status', 'dashboard', 'approver', 'goal', 'decision', 'policy', 'task', 'approvals', 'approve', 'deny', 'revoke', 'ack', 'verify', 'audit', 'anchor', 'probe', 'suggest', 'models', 'next', 'mcp', 'hook', 'self', 'version', 'access', 'remote'];
 
 async function main(): Promise<void> {
   const [cmd, sub, arg] = argv;
@@ -157,20 +190,35 @@ async function main(): Promise<void> {
       return;
     case 'dashboard': {
       requireTty('agentontrack dashboard');
+      // Before anything starts: a second dashboard would start a second phone link, and both would answer the phone.
+      const lock = lockDashboard(agentontrackHome());
+      if ('running' in lock) {
+        print(`A dashboard is already running (process ${lock.running.pid}, since ${lock.running.startedAt}), so this one is not started and no second phone link is made. Use that one, or stop it first.`);
+        process.exitCode = 1;
+        return;
+      }
+      process.on('exit', lock.release);
       const { startCompanion } = await import('@agentontrack/companion');
       const extraOrigin = opt('allow-origin');
-      if (extraOrigin && !/^https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?$/i.test(extraOrigin)) { print('--allow-origin takes one https origin such as https://agentontrack.example.com, with no path and no wildcard.'); process.exitCode = 2; return; }
+      if (extraOrigin && !/^https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?$/i.test(extraOrigin)) { print('--allow-origin takes one https origin such as https://agentontrack.example.com, with no path and no wildcard.'); lock.release(); process.exitCode = 2; return; }
       const allowSite = has('allow-public-site') || !!extraOrigin;
       const packaged = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'benchmarks');
-      const c = await startCompanion({ root, port: Number(opt('port') ?? (allowSite ? 47631 : 0)), selfCommand: selfCommand(), ...(existsSync(packaged) ? { benchmarksDir: packaged } : {}), onTerminalChallenge: (code: string, action: string) => print(`\nAn outside page or an editor asks to: ${action}\nIf that was you, type this code there: ${code}\n`), ...(allowSite ? { allowedOrigins: [...(has('allow-public-site') ? PUBLIC_SITE_ORIGINS : []), ...(extraOrigin ? [extraOrigin] : [])] } : {}) });
+      const c = await startCompanion({ ...(has('no-project') ? {} : { root }), port: Number(opt('port') ?? (allowSite ? 47631 : 0)), selfCommand: selfCommand(), ...(existsSync(packaged) ? { benchmarksDir: packaged } : {}), onTerminalChallenge: (code: string, action: string) => print(`\nAn outside page or an editor asks to: ${action}\nIf that was you, type this code there: ${code}\n`), ...(allowSite ? { allowedOrigins: [...(has('allow-public-site') ? PUBLIC_SITE_ORIGINS : []), ...(extraOrigin ? [extraOrigin] : [])] } : {}) });
       if (allowSite) print('The public AgentOnTrack site may now connect, but only with the pairing code below. Anything it changes also needs a code shown here, so a compromised page cannot act on its own. Without --allow-public-site, the local address below works with no outside origin at all.');
       print(`AgentOnTrack dashboard: ${c.url}\nPairing code (one use, 5 minutes): ${c.newPairingCode()}\nPress Enter for a new code. Press Ctrl+C to stop.`);
       createInterface({ input: process.stdin }).on('line', () => print(`New pairing code: ${c.newPairingCode()}`));
+      process.on('exit', keepAwakeWhile(() => !!loadSetup(agentontrackHome()).keepAwake));
       // Ctrl+C, a terminal closing or a service stop: end the agents this dashboard started (and what they started) before exiting, so none keeps working unseen.
       let closing = false;
       for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { if (closing) return; closing = true; void c.close().catch(() => undefined).finally(() => process.exit(0)); });
       return;
     }
+    case 'access':
+      await accessCommand(sub, arg, await remoteContext());
+      return;
+    case 'remote':
+      await remoteCommand(sub, arg, opt('folder'), await remoteContext());
+      return;
     case 'init': {
       const plan = planProjectFiles(root);
       for (const f of plan) print(`--- ${f.path} (${f.action})\n${f.preview}`);
@@ -188,6 +236,7 @@ async function main(): Promise<void> {
       if (isProvider(sub)) {
         const a = PROVIDERS[sub!]!;
         const stable = `${selfCommand()} --root "${root.replace(/\\/g, '/')}"`;
+        assertRegistrable(root); // Before the hooks: a refused folder is not in the list, so uninstall would never remove them.
         const files = a.install(root, stable, { v2: has('v2'), extension: has('extension') });
         registerProject(root);
         print(`Wrote ${files.join(', ')}`);
@@ -200,7 +249,9 @@ async function main(): Promise<void> {
         return;
       }
       if (has('sandbox') && process.platform === 'win32') throw new Error('Claude Code has no OS sandbox on native Windows, so --sandbox cannot be honoured. Use the strict profile, which holds scripts for approval, or run under WSL.');
-      const r = installHooks(nativeRuntime(sub), root, selfCommand(), { sandbox: has('sandbox') });
+      const runtime = nativeRuntime(sub);
+      assertRegistrable(root);
+      const r = installHooks(runtime, root, selfCommand(), { sandbox: has('sandbox') });
       registerProject(root);
       print(`Wrote ${r.path}`);
       if (sub === 'codex') print('Codex fails open if its hook program is missing, so start it with `agentontrack run codex`. Codex also skips a hook until you trust it with /hooks.');
@@ -493,8 +544,8 @@ async function main(): Promise<void> {
       });
       return;
     default:
-      if (await workspaceCommand(cmd, sub, arg, { root, argv, json: JSON_OUT, opt, has, human, withProject, print }, ALL_COMMANDS)) return;
-      print(`AgentOnTrack ${VERSION}\nStart with: agentontrack setup\nCommands: project|agents|team|worktree|handoff|failover|usage|completion|setup|doctor|providers|mcp-config|research|run|init|sync-docs|install|uninstall|status|dashboard|approver|goal|decision|policy|task|approvals|approve|deny|revoke|ack|verify|audit|anchor|probe|suggest|mcp|hook|self|version`);
+      if (await workspaceCommand(cmd, sub, arg, { root, argv, json: JSON_OUT, opt, has, human, confirm, withProject, print }, ALL_COMMANDS)) return;
+      print(`AgentOnTrack ${VERSION}\nStart with: agentontrack setup\nCommands: project|agents|team|worktree|handoff|failover|usage|completion|setup|doctor|providers|mcp-config|research|run|init|sync-docs|install|uninstall|status|dashboard|approver|goal|decision|policy|task|approvals|approve|deny|revoke|ack|verify|audit|anchor|probe|suggest|mcp|hook|self|version|access|remote`);
       process.exitCode = cmd ? 1 : 0;
   }
 }

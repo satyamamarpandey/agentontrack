@@ -48,6 +48,14 @@ Stored in Firestore: a signed-in person's name and email from Google, theme, fee
 
 Google's sign-in script runs only on the account page, which the dashboard opens as a separate tab, so it does not run in a page that holds a companion session. Saving a summary does load Firebase's code into the dashboard page, when the person presses Save. That code is served from the site itself, so it has the same trust as the site, and a compromised site can already read a paired session, as above. The companion's own local address never loads any of this. These rules have only been exercised in the Firebase emulator's CI job, which has not yet run.
 
+## Folders given to phones (in the source, not in any download)
+
+- **A stolen phone, or a stolen account together with an approved phone's keys, can act as that phone.** With control approval and "phone may start agents" on, it can start agents in any granted folder, or a project opened from one. Signing in to the account alone does not: each phone is approved at the computer. Revoke the phone there, or run `agentontrack remote off` (which keeps roots it did not add; remove those with `agentontrack access remove`).
+- An approved phone, look-only included, can read folder names under every granted root, including names in the home folder when a root contains it.
+- Granting a whole drive is your decision and your risk.
+- Isolation of a folder opened from a phone is a gate on what agents ask to do, not a sandbox. A determined agent or a script gets round it. Codex ignores the hook until trusted with `/hooks`.
+- Not tested: a physical phone, a real reboot or login start, macOS and Linux, the Codex remote-control switch, and real agents in isolated folders.
+
 ## Supply chain
 
 Release archives list a SHA-256 in `SHA256SUMS`, and the installers refuse a mismatch. Note that a checksum fetched from the same place as the file only catches corruption. Where GitHub build attestations are available, verify with `gh attestation verify <file> -R satyamamarpandey/agentontrack`. Binaries are not code-signed, so Windows and macOS may warn.

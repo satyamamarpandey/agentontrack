@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { coverageFor, hookSelfTest, installHooks } from '@agentontrack/adapters';
 import { Project, registerProject } from '@agentontrack/core';
+import { assertRegistrable } from './registrable.js';
 import { applyProjectFiles, planProjectFiles } from './init.js';
 
 const AGENTS = [{ id: 'claude-code', bin: 'claude' }, { id: 'codex', bin: 'codex' }, { id: 'hermes', bin: 'hermes' }] as const;
@@ -18,6 +19,7 @@ export async function runSetup(o: { root: string; selfCommand: string; yes: bool
   const interactive = !o.yes && process.stdin.isTTY && process.stdout.isTTY;
   const rl = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : null;
   const ask = async (q: string, dflt = '') => (rl ? (await rl.question(`${q}${dflt ? ` [${dflt}]` : ''}: `)).trim() || dflt : dflt);
+  assertRegistrable(o.root);
   registerProject(o.root);
   let connected = 0;
   for (const a of AGENTS) {

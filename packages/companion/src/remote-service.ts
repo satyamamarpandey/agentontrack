@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { fingerprint, snapshotKey, type Envelope } from '@agentontrack/remote';
-import { RemoteHost, type Executor, type Level, type RemoteFile, type TrustedDevice } from './remote-host.js';
+import { fitForPhone, RemoteHost, type Executor, type Level, type RemoteFile, type TrustedDevice } from './remote-host.js';
 import type { PendingDevice, Transport } from './remote-transport.js';
 
 export interface ServiceOptions {
@@ -23,6 +23,31 @@ export interface ServiceStatus {
   devices: (Pick<TrustedDevice, 'did' | 'name' | 'level' | 'fingerprint' | 'trustedAt' | 'revokedAt'>)[];
   pending: { did: string; name: string; fingerprint: string }[];
   maxUsdPerRun: number;
+}
+
+/** Snapshots cost Firestore writes, so only the most recently used projects get one. */
+export const SNAPSHOT_PROJECTS = 12;
+export function mostRecent<T>(entries: T[], usedAt: (e: T) => number, max = SNAPSHOT_PROJECTS): T[] {
+  return entries.map((e) => [e, usedAt(e)] as const).sort((a, b) => b[1] - a[1]).slice(0, max).map(([e]) => e);
+}
+
+/** Calls `attempt` until it succeeds, waiting twice as long after each failure, up to a ceiling. Returns what ends the trying. */
+export function keepTrying(attempt: () => Promise<void>, o: { firstMs?: number; maxMs?: number; onError?: (e: unknown) => void } = {}): () => void {
+  let wait = o.firstMs ?? 2_000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ended = false;
+  const go = () => {
+    if (ended) return;
+    void attempt().catch((e) => {
+      o.onError?.(e);
+      if (ended) return;
+      timer = setTimeout(go, wait);
+      timer.unref?.();
+      wait = Math.min(wait * 2, o.maxMs ?? 5 * 60_000);
+    });
+  };
+  go();
+  return () => { ended = true; clearTimeout(timer); };
 }
 
 const QUOTA_BACKOFF_MS = 10 * 60_000;
@@ -129,8 +154,14 @@ export class RemoteService {
     const devices = this.host.state.devices.filter((d) => !d.revokedAt);
     if (!devices.length) return;
     const parts: [string, unknown][] = [['list', { items: this.o.list() }]];
-    for (const p of this.o.projects()) parts.push([await snapshotKey(this.o.file.computerId, p.id), p.snapshot()]);
-    for (const [name, body] of parts) {
+    // One project that cannot be read, or sent, does not stop the others.
+    for (const p of this.o.projects()) {
+      let body: unknown;
+      try { body = p.snapshot(); } catch { body = { project: { id: p.id }, error: 'This project could not be read on the computer.' }; }
+      parts.push([await snapshotKey(this.o.file.computerId, p.id), body]);
+    }
+    for (const [name, whole] of parts) {
+      const body = fitForPhone(whole);
       const stable = JSON.parse(JSON.stringify(body, (k, v) => (k === 'generatedAt' ? undefined : v)));
       const d = digest(stable);
       for (const dev of devices) {
@@ -138,7 +169,9 @@ export class RemoteService {
         const prev = this.published.get(id);
         if (!force && prev && prev.digest === d && this.now() - prev.at < 5 * 60_000) continue;
         const t = this.now();
-        const env = await this.host.reply(dev, name, 'snapshot', { ...(body as object), generatedAt: new Date(t).toISOString() }, 10 * 60_000);
+        let env: Envelope;
+        try { env = await this.host.reply(dev, name, 'snapshot', { ...(body as object), generatedAt: new Date(t).toISOString() }, 10 * 60_000); }
+        catch (e) { this.lastError = `an update was not sent: ${this.explain(e)}`; continue; }
         const done = await this.guarded(() => this.o.transport.snapshot(id, env));
         if (done !== undefined || this.now() >= this.quotaUntil) this.published.set(id, { digest: d, at: t });
       }

@@ -32,7 +32,7 @@ const traceOff = args.includes('--trace-off');
 const specs = args.filter((a) => !a.startsWith('--'));
 // --project=edge runs on the computer's own Microsoft Edge when the bundled Chromium is not installed (a name made only of letters, nothing else is passed on).
 const project = args.find((a) => /^--project=[a-z]+$/.test(a))?.slice('--project='.length) ?? 'chromium';
-const list = specs.length ? specs.join(' ') : 'accounts.spec accounts-configured.spec early-access-emulator.spec rules.spec phone.spec phone-new-session.spec phone-personal-link.spec';
+const list = specs.length ? specs.join(' ') : 'accounts.spec accounts-configured.spec early-access-emulator.spec rules.spec phone.spec phone-new-session.spec phone-personal-link.spec phone-voice-limits.spec phone-folders.spec';
 // --build: build the app and the site with the demo config first (what the header comment says to do by hand). Both builds see the demo config and nothing else changes.
 if (args.includes('--build')) {
   const demo = { ...env, NEXT_PUBLIC_FIREBASE_CONFIG: '{"apiKey":"demo-key","authDomain":"demo-agentontrack.firebaseapp.com","projectId":"demo-agentontrack","appId":"demo-app"}' };

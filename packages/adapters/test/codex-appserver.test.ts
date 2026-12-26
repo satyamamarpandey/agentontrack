@@ -17,6 +17,7 @@ createInterface({ input: process.stdin }).on('line', async (l) => {
   if (m.method === undefined && m.id !== undefined) { waiting.get(m.id)?.(m); return; }
   if (m.method === 'initialize') return out({ id: m.id, result: { userAgent: 'fake' } });
   if (m.method === 'model/list') return out({ id: m.id, result: { data: [{ model: 'gpt-6.1-codex', visibility: 'list' }, { model: 'hidden-model', visibility: 'hide' }, { model: 'gpt-6.1-codex', visibility: 'list' }] } });
+  if (m.method === 'account/rateLimits/read') return out({ id: m.id, result: { rateLimits: { primary: { usedPercent: 100, resetsAt: 1798251000, windowDurationMins: 300 } }, ordinaryUsageAllowed: false } });
   if (m.method === 'thread/start' || m.method === 'thread/resume') {
     out({ id: m.id, result: { thread: { id: m.params.threadId ?? '0199a213-81c0-7800-8aa1-bbab2a035a53' } } });
     return;
@@ -62,6 +63,16 @@ describe('codex app-server client', () => {
     expect(events).toEqual([]);
     expect(codexModelIds({ data: [{ slug: 'codex-test', visibility: 'list' }, { model: '--evil' }, { id: 'hidden', visibility: 'hide' }] })).toEqual(['codex-test']);
     expect(codexModelIds({ data: 'wrong shape' })).toEqual([]);
+  });
+  it('reads rate limits raw without starting a thread, and refuses a client that is already started', async () => {
+    const { s, events } = run('normal', async () => 'decline');
+    expect(await s.readRateLimits()).toEqual({ rateLimits: { primary: { usedPercent: 100, resetsAt: 1798251000, windowDurationMins: 300 } }, ordinaryUsageAllowed: false });
+    expect(events).toEqual([]);
+    expect(s.threadId).toBeNull();
+    const started = run('normal', async () => 'decline').s;
+    await started.start();
+    await expect(started.readRateLimits()).rejects.toThrow(/already connected/);
+    started.kill();
   });
   it('never accepts an approval in a read-only run, even when the callback says accept, and does not even ask it', async () => {
     let asked = 0;

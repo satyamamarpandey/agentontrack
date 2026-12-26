@@ -4,12 +4,14 @@ import { join } from 'node:path';
 import { canonical, sha256, acceptHandoff2, approvalView, buildHandoff, computeAnalytics, listHandoffs, loadHandoff, PhasePlanSchema, saveHandoff, suggestNext, type AgentFact, validateHandoff, type Project, type Registered } from '@agentontrack/core';
 import { planView } from './plan-view.js';
 import { Refusal, type Executor } from './remote-host.js';
+import { DEFAULT_MAX_RUNS } from './folders.js';
 import { IdempotencyUnavailable, type IdemBegin, type IdemPeek } from './idempotency.js';
 
 /**
  * What a phone may do, and the limits on each. Every action is checked against the project, the plan, the goal and the approvals as they
- * are now, by this computer, whatever the phone believes. Nothing here can write a file, run a command, create a project, change the goal,
- * the policy or the team, or approve the plan: those stay on the desktop.
+ * are now, by this computer, whatever the phone believes. Nothing here can write a file, run a command, change the policy or the team, or
+ * approve the plan. A folder can be made or opened as a project only under a root granted at the computer, and a goal can be set only where
+ * that widens nothing (docs/product/REMOTE_FOLDERS.md).
  */
 export interface ExecDeps {
   registry(): Registered[];
@@ -36,17 +38,46 @@ export interface ExecDeps {
   defaultStillValid?(entry: Registered, realRoot: string): boolean;
   /** How many runs are going on this computer now, so a phone cannot pile them up. */
   runningCount?(): number;
+  /** How many may go at once, set at the computer. The same number as for the desktop. */
+  maxRuns?(): number;
+  /** Folders under the roots granted at the computer (folders.ts). Names go out, never paths. Each throws a Refusal for what it will not do. */
+  folders?: {
+    roots(): { id: string; label: string }[];
+    list(root: string, path: string[], page: number): { folders: unknown[]; more: boolean };
+    create(root: string, path: string[], name: string, fingerprint: string): { folder: string };
+    open(root: string, path: string[], fingerprint: string): { project: string; notice?: string };
+  };
+  /** Connects an agent in a folder that was opened from a phone, the first time it is used there. Anywhere else it changes nothing. */
+  prepareAgent?(entry: Registered, agent: string, fingerprint: string): Promise<{ notice?: string }>;
+  /** A phone is looking at this project, so it is one of those whose view is published. */
+  viewed?(projectId: string): void;
+  setGoal?(entry: Registered, p: Project, statement: string, fingerprint: string): { version: number };
+  /** Every run going on this computer, in any project. */
+  runningSessions?(): { project: { id: string; name: string }; runId: string; sessionId?: string; agent?: string; started: number; status: string; events: string[] }[];
   /** Starts a genuinely new agent session. It throws a Refusal before any process exists, and never after. */
   startSession?(entry: Registered, p: Project, o: { agent: string; model: string; prompt: string; maxUsd: number; policy: 'standard' | 'read-only' }, source: string): { runId: string; sessionId: string; status: string };
   sessionDetail?(p: Project, sessionId: string): { id: string; status: string; title: string; runtime: string; canResume: boolean; linked: boolean; runs: { id: string; status: string | null; events: string[] }[] } | null;
+  /** Limit records and this project's queued tasks, with no folder paths. */
+  limitsView?(projectId: string): { limits: unknown[]; queue: unknown[]; autoStart: boolean };
+  /** Refine, the queue, limit times and notifications (docs/product/VOICE_LIMITS_AUTOSTART.md). Each throws a Refusal for what it will not do. */
+  deferred?: {
+    refine(text: string, runtime: string): Promise<unknown>;
+    add(entry: Registered, p: Project, o: { runtime: string; prompt: string; policy: 'standard' | 'read-only'; sessionId?: string; autoStart: boolean }): unknown;
+    cancel(id: string): unknown;
+    start(id: string, fingerprint: string): Promise<unknown>;
+    /** Null when there is no limit on record or the time cannot be used. */
+    setTime(runtime: string, resetsAt: number): unknown;
+    pushKey(): string;
+    subscribe(did: string, subscription: unknown): void;
+    unsubscribe(did: string): boolean;
+    test(did: string): Promise<unknown>;
+  };
   idem?: { begin(did: string, key: string, sha: string): IdemBegin; finish(did: string, key: string, result: unknown): void; abandon(did: string, key: string, code?: string): void; peek?(did: string, key: string): IdemPeek | null };
 }
 
 /** Whether a project's folder is still, by REAL path (links resolved), the folder that was chosen. A folder that moved, was deleted, or was swapped for a link elsewhere is not. */
 export const stillTheSameFolder = (root: string, realRoot: string): boolean => { try { return realpathSync.native(root) === realRoot; } catch { return false; } };
 
-/** Most runs a computer will have going when a phone asks for one more. */
-export const MAX_RUNNING_FOR_PHONE_START = 3;
 const PROJECT_ID = z.union([z.literal('default'), z.string().regex(/^[a-f0-9]{24}$/, 'That is not a project id')]);
 
 /** Effects a person can undo with git or a restore, so a phone may approve them. Everything else waits for the desktop. */
@@ -61,6 +92,11 @@ const MAX_FILE = 100_000;
 const MAX_DIFF = 60_000;
 
 const Project_ = z.object({ project: z.string().min(1).max(80) });
+const RUNTIME_ID = z.string().regex(/^[a-z0-9][a-z0-9-]{1,29}$/);
+const MODEL = z.string().regex(/^[\w][\w.:/@+-]{0,99}$/);
+const QUEUE_ID = z.string().regex(/^q_[0-9a-f]{32}$/);
+// A folder is a root id and plain names below it. There is no field that takes a path.
+const Folder = z.object({ root: z.string().regex(/^root_[a-f0-9]{12}$/), path: z.array(z.string().min(1).max(255)).max(64) });
 const Schemas = {
   ping: z.object({}).strict(),
   'projects.list': z.object({}).strict(),
@@ -71,20 +107,26 @@ const Schemas = {
   'diff.read': Project_.extend({ worktree: z.string().min(1).max(80), path: z.string().min(1).max(500) }).strict(),
   'models.list': z.object({}).strict(),
   'agents.list': z.object({ project: z.string().max(80).optional() }).strict(),
-  'run.start': Project_.extend({ prompt: z.string().min(1).max(4000).regex(/^[^-]/, 'A prompt cannot start with a hyphen'), agent: z.string().regex(/^[a-z0-9][a-z0-9-]{1,29}$/).default('claude-code'), model: z.string().regex(/^[\w][\w.:/@+-]{0,99}$/).default('haiku'), phaseId: z.string().max(40).optional(), extra: z.string().max(2000).default('') }).strict(),
+  'run.start': Project_.extend({ prompt: z.string().min(1).max(4000).regex(/^[^-]/, 'A prompt cannot start with a hyphen'), agent: z.string().regex(/^[a-z0-9][a-z0-9-]{1,29}$/).default('claude-code'), model: MODEL.default('haiku'), phaseId: z.string().max(40).optional(), extra: z.string().max(2000).default('') }).strict(),
   // A NEW agent session. No path, no argument list, no environment: a project id (or the owner's default), an agent, a model, a fixed policy, a prompt, and a key that makes a retry safe.
   'session.new': z.object({
     v: z.literal(1),
     idemKey: z.string().regex(/^[A-Za-z0-9_-]{22,64}$/),
     project: PROJECT_ID,
-    agent: z.enum(['claude-code', 'codex']),
-    model: z.string().regex(/^\w[\w.:-]{0,79}$/).default('haiku'),
+    agent: RUNTIME_ID,
+    model: MODEL.default('haiku'),
     policy: z.enum(['standard', 'read-only']).default('standard'),
     prompt: z.string().min(1).max(4000).regex(/^[^-]/, 'A prompt cannot start with a hyphen').refine((s) => !s.includes('\0'), 'A prompt cannot contain a NUL character'),
     maxUsd: z.number().positive().max(5).optional(),
   }).strict(),
   // Asks what became of a session.new, by its key. Nothing else: the key is the whole question, and it is only answered for the phone that made it.
   'session.status': z.object({ v: z.literal(1), idemKey: z.string().regex(/^[A-Za-z0-9_-]{22,64}$/) }).strict(),
+  'sessions.running': z.object({}).strict(),
+  'folders.roots': z.object({}).strict(),
+  'folders.list': Folder.extend({ page: z.number().int().min(0).max(1000).default(0) }).strict(),
+  'folders.create': Folder.extend({ name: z.string().min(1).max(255) }).strict(),
+  'folders.open': Folder.strict(),
+  'goal.set': Project_.extend({ statement: z.string().trim().min(1).max(2000) }).strict(),
   'session.get': Project_.extend({ sessionId: z.string().regex(/^ses_[a-f0-9]{8,32}$/) }).strict(),
   'run.stop': Project_.extend({ runId: z.string().regex(/^run_\w+$/) }).strict(),
   'plan.state': Project_.extend({ phaseId: z.string().max(40), state: z.enum(['draft', 'paused', 'skipped']) }).strict(),
@@ -94,12 +136,21 @@ const Schemas = {
   'handoff.create': Project_.extend({ from: z.string().regex(/^[a-z0-9][a-z0-9-]{1,29}$/), to: z.string().regex(/^[a-z0-9][a-z0-9-]{1,29}$/).optional(), taskId: z.string().max(80).optional(), reason: z.enum(['planned', 'unavailable', 'limit', 'interrupted', 'review']).default('planned') }).strict(),
   'handoff.accept': Project_.extend({ id: z.string().min(1).max(80), to: z.string().regex(/^[a-z0-9][a-z0-9-]{1,29}$/) }).strict(),
   'approval.decide': Project_.extend({ id: z.string().min(1).max(80), decision: z.enum(['approve', 'deny']), note: z.string().max(300).default('') }).strict(),
+  'prompt.refine': z.object({ text: z.string().min(1).max(4000), runtime: RUNTIME_ID }).strict(),
+  'queue.add': Project_.extend({ runtime: z.enum(['claude-code', 'codex']), prompt: z.string().min(1).max(4000).regex(/^[^-]/, 'A prompt cannot start with a hyphen').refine((s) => !s.includes('\0'), 'A prompt cannot contain a NUL character'), policy: z.enum(['standard', 'read-only']).default('standard'), sessionId: z.string().regex(/^ses_[a-f0-9]{8,32}$/).optional(), autoStart: z.boolean().default(false) }).strict(),
+  'queue.cancel': z.object({ id: QUEUE_ID }).strict(),
+  'queue.start': z.object({ id: QUEUE_ID }).strict(),
+  'limits.time': z.object({ runtime: RUNTIME_ID, resetsAt: z.number().finite() }).strict(),
+  'push.config': z.object({}).strict(),
+  'push.subscribe': z.object({ subscription: z.object({ endpoint: z.string().max(2000), expirationTime: z.number().nullable().optional(), keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }) }) }).strict(),
+  'push.unsubscribe': z.object({}).strict(),
+  'push.test': z.object({}).strict(),
 } as const;
 type ActionName = keyof typeof Schemas;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n… (cut: ${s.length - n} more characters)` : s);
 
-export function snapshotOf(entry: Registered, p: Project, deps: Pick<ExecDeps, 'isRunning' | 'recentRuns'>, agents: AgentFact[] = []) {
+export function snapshotOf(entry: Registered, p: Project, deps: Pick<ExecDeps, 'isRunning' | 'recentRuns' | 'limitsView'>, agents: AgentFact[] = []) {
   const s = p.state();
   const view: any = planView(entry, p, deps.isRunning);
   const a = computeAnalytics(p);
@@ -118,6 +169,7 @@ export function snapshotOf(entry: Registered, p: Project, deps: Pick<ExecDeps, '
     receipts: s.receipts.slice(-8).map((r) => ({ seq: r.seq, ts: r.ts, criterion: r.criterionId, passed: r.passed, source: r.source, observed: clip(String(r.observed ?? ''), 160) })),
     usage: { sessions: a.totals.sessions, input: a.totals.input, output: a.totals.output, costUsd: a.totals.costUsd, providerReported: a.totals.providerReported, tasks: a.tasks.length, verified: a.taskTotals.VERIFIED ?? 0, runWallClockMs: a.time.runWallClockMs },
     integrity: { ok: p.verifyIntegrity().ok },
+    ...(deps.limitsView ? deps.limitsView(entry.id) : {}),
     suggestions: suggestNext({ goal: s.goal?.statement ?? null, plan: view.plan ?? null, approved: !!view.approved, views: view.views ?? [], pendingApprovals: pending.length, agents }).map(({ id, kind, title, prompt, why, agent, startable, needsApproval, scope, phaseId }) => ({ id, kind, title, prompt: clip(prompt, 1500), why, agent, startable, needsApproval, scope, phaseId })),
   };
 }
@@ -141,6 +193,9 @@ export function listReadable(root: string, isProtected: (rel: string) => boolean
 }
 
 export function makeExecutor(deps: ExecDeps): Executor {
+  const full = () => (deps.runningCount?.() ?? 0) >= (deps.maxRuns?.() ?? DEFAULT_MAX_RUNS);
+  const BUSY = 'As many runs as this computer allows are already going. Wait for one to finish, or stop one, then try again.';
+  const folders = () => { if (!deps.folders) throw new Refusal('unavailable', 'This computer cannot show folders to a phone.'); return deps.folders; };
   return async (action, raw, ctx) => {
     const schema = Schemas[action as ActionName];
     if (!schema) throw new Refusal('unknown-action', 'A phone cannot ask for that.');
@@ -155,19 +210,58 @@ export function makeExecutor(deps: ExecDeps): Executor {
     };
     // Every action that can start an agent (directly, or by continuing or looping a plan) is refused unless the owner allowed it at the computer. This is checked before anything else happens, including an idempotency record.
     // plan.verify starts no agent, but it runs the plan's check commands on this computer, and those run project code an agent may have changed. It is execution started from a phone, so it is held to the same setting.
-    const STARTS_AGENT = new Set<string>(['run.start', 'session.new', 'plan.loop', 'plan.verify']);
-    if (STARTS_AGENT.has(action) || (action === 'plan.continue' && !a.stop)) {
+    const STARTS_AGENT = new Set<string>(['run.start', 'session.new', 'plan.loop', 'plan.verify', 'folders.create', 'folders.open']);
+    if (STARTS_AGENT.has(action) || (action === 'plan.continue' && !a.stop) || action === 'queue.start' || (action === 'queue.add' && a.autoStart) || action === 'limits.time') { // a new reset time can set off a waiting auto-start task
       if (!(deps.allowMobileExecution?.() ?? false)) throw new Refusal('mobile-execution-off', MOBILE_EXECUTION_OFF);
     }
+    const deferred = () => { if (!deps.deferred) throw new Refusal('unavailable', 'This computer cannot do that from a phone.'); return deps.deferred; };
     switch (action as ActionName) {
-      case 'ping': return { now: Date.now(), version: deps.version, ops: deps.startSession && deps.idem ? ['session.new@1', 'session.get@1', 'session.status@1'] : [] };
+      case 'folders.roots': return { roots: folders().roots() };
+      case 'folders.list': return folders().list(a.root, a.path, a.page);
+      case 'folders.create': return folders().create(a.root, a.path, a.name, ctx.device.fingerprint);
+      case 'folders.open': return folders().open(a.root, a.path, ctx.device.fingerprint);
+      case 'goal.set': {
+        const { entry, p } = where();
+        if (!deps.setGoal) throw new Refusal('unavailable', 'This computer cannot take a goal from a phone.');
+        return deps.setGoal(entry, p, a.statement, ctx.device.fingerprint);
+      }
+      // A tail only, as for one session. run.stop ends one of these.
+      case 'sessions.running': return { sessions: (deps.runningSessions?.() ?? []).slice(0, 10).map(({ events, ...r }) => ({ ...r, tail: events.slice(-12).map((e) => clip(e, 300)) })) };
+      case 'prompt.refine': return deferred().refine(a.text, a.runtime);
+      case 'queue.add': {
+        const { entry, p } = where();
+        if (entry.archived) throw new Refusal('project-archived', 'That project is archived on this computer.');
+        // Connecting changes the folder, so only where a phone may start agents. Without it the task waits, and is connected when it is started.
+        const notice = (deps.allowMobileExecution?.() ?? false) ? (await deps.prepareAgent?.(entry, a.runtime, ctx.device.fingerprint))?.notice : undefined;
+        const task = deferred().add(entry, p, { runtime: a.runtime, prompt: a.prompt, policy: a.policy, ...(a.sessionId ? { sessionId: a.sessionId } : {}), autoStart: a.autoStart });
+        return notice ? { ...(task as object), notice } : task;
+      }
+      case 'queue.cancel': return deferred().cancel(a.id);
+      case 'queue.start': {
+        if (full()) throw new Refusal('busy', BUSY);
+        return deferred().start(a.id, ctx.device.fingerprint);
+      }
+      case 'limits.time': {
+        const record = deferred().setTime(a.runtime, a.resetsAt);
+        if (!record) throw new Refusal('no-limit', 'There is no limit on record for that agent, or that time cannot be used. It must be ahead and within 8 days.');
+        return { limit: record };
+      }
+      case 'push.config': return { publicKey: deferred().pushKey() };
+      case 'push.subscribe': {
+        const d = deferred();
+        try { d.subscribe(ctx.did, a.subscription); } catch (e) { if (e instanceof Refusal) throw e; throw new Refusal('bad-request', (e as Error).message); }
+        return { subscribed: true };
+      }
+      case 'push.unsubscribe': return { removed: deferred().unsubscribe(ctx.did) };
+      case 'push.test': return deferred().test(ctx.did);
+      case 'ping': return { now: Date.now(), version: deps.version, ops: [...(deps.startSession && deps.idem ? ['session.new@1', 'session.get@1', 'session.status@1'] : []), ...(deps.runningSessions ? ['sessions.running@1'] : []), ...(deps.folders ? ['folders@1'] : []), ...(deps.setGoal ? ['goal.set@1'] : [])] };
       case 'projects.list': return deps.registry().map((r) => {
         // Names and status only: never the folder's path.
         if (!deps.registry().length) return null;
         try { const { p } = deps.projectFor(r.id); const s = p.state(); const t = s.activeTaskId ? s.tasks.get(s.activeTaskId) : null; return { id: r.id, name: r.name, archived: !!r.archived, isDefault: deps.defaultProject?.()?.projectId === r.id, goal: s.goal?.statement ?? null, activeTask: t ? { title: t.title, status: p.evaluate(t.id).status } : null, pendingApprovals: [...s.approvals.values()].filter((x) => approvalView(x, new Date()) === 'pending').length }; }
         catch { return { id: r.id, name: r.name, archived: !!r.archived, isDefault: deps.defaultProject?.()?.projectId === r.id, goal: null, activeTask: null, pendingApprovals: 0, missing: true }; }
       });
-      case 'project.snapshot': { const { entry, p } = where(); return snapshotOf(entry, p, deps, (await deps.agents(entry.root)).map((x: any) => ({ id: x.id, name: x.name, canStart: x.canStart }))); }
+      case 'project.snapshot': { const { entry, p } = where(); deps.viewed?.(entry.id); return snapshotOf(entry, p, deps, (await deps.agents(entry.root)).map((x: any) => ({ id: x.id, name: x.name, canStart: x.canStart }))); }
       case 'files.list': { const { entry, p } = where(); return { files: listReadable(entry.root, (r) => p.isProtectedPath(r)) }; }
       case 'handoffs.list': { const { p } = where(); return { handoffs: listHandoffs(p).slice(-20).reverse() }; }
       case 'file.read': {
@@ -190,10 +284,13 @@ export function makeExecutor(deps: ExecDeps): Executor {
       case 'agents.list': return { agents: await deps.agents(a.project ? where().entry.root : undefined) };
       case 'run.start': {
         const { entry, p } = where();
-        if ((deps.runningCount?.() ?? 0) >= MAX_RUNNING_FOR_PHONE_START) throw new Refusal('busy', 'Several runs are already going on this computer. Wait for one to finish, then try again.');
+        if (full()) throw new Refusal('busy', BUSY);
         if (a.phaseId) return deps.startPhase(entry, p, a.phaseId, a.extra, source);
+        const notice = (await deps.prepareAgent?.(entry, a.agent, ctx.device.fingerprint))?.notice;
+        if (full()) throw new Refusal('busy', BUSY);
         // A free prompt is capped by what the person allowed on the desktop, and an agent that cannot be started here is not pretended.
-        return deps.startPrompt(entry, p, { prompt: a.prompt, model: a.model, maxUsd: Math.min(deps.maxUsdPerRun(), 5), agent: a.agent }, source);
+        const run = deps.startPrompt(entry, p, { prompt: a.prompt, model: a.model, maxUsd: Math.min(deps.maxUsdPerRun(), 5), agent: a.agent }, source);
+        return notice ? { ...run, notice } : run;
       }
       case 'session.get': {
         const { p } = where();
@@ -250,7 +347,7 @@ export function makeExecutor(deps: ExecDeps): Executor {
           return { ...(begun.result as object), deduped: true };
         }
         // A new request. Anything refused from here on happens before a process exists, so the key is released and the same request may be tried again.
-        let entry: Registered; let p: Project; let usedDefault = false;
+        let entry: Registered; let p: Project; let usedDefault = false; let notice: string | undefined;
         try {
           const dflt = deps.defaultProject?.() ?? null;
           usedDefault = a.project === 'default';
@@ -260,9 +357,12 @@ export function makeExecutor(deps: ExecDeps): Executor {
           try { ({ entry, p } = deps.projectFor(projectId)); } catch { throw new Refusal(usedDefault ? 'default-unavailable' : 'no-project', usedDefault ? 'The default project\'s folder could not be opened. Pick a project from the list.' : 'That project\'s folder could not be opened on this computer.'); }
           if (entry.archived) throw new Refusal('project-archived', 'That project is archived on this computer.');
           if (usedDefault && !(deps.defaultStillValid?.(entry, dflt!.realRoot) ?? false)) throw new Refusal('default-unavailable', 'The default project\'s folder has moved or changed since it was chosen. Choose it again on the computer, or pick a project from the list.');
+          if (full()) throw new Refusal('busy', BUSY);
+          notice = (await deps.prepareAgent?.(entry, a.agent, ctx.device.fingerprint))?.notice;
           const ag = (await deps.agents(entry.root)).find((x: any) => x.id === a.agent);
           if (!ag?.canStart) throw new Refusal('agent-unavailable', `${a.agent} cannot be started in this project${ag?.reason ? `: ${String(ag.reason).slice(0, 200)}` : ''}.`);
-          if ((deps.runningCount?.() ?? 0) >= MAX_RUNNING_FOR_PHONE_START) throw new Refusal('busy', 'Several runs are already going on this computer. Wait for one to finish, then try again.');
+          // Again after the waits above: another request may have taken the last place.
+          if (full()) throw new Refusal('busy', BUSY);
         } catch (e) {
           if (e instanceof Refusal) { try { deps.idem.abandon(ctx.did, a.idemKey, (e as Refusal).code); } catch { /* the key stays; a retry is then reported in doubt, which is safe */ } }
           throw e;
@@ -283,7 +383,7 @@ export function makeExecutor(deps: ExecDeps): Executor {
           if (e instanceof Refusal) { try { deps.idem.abandon(ctx.did, a.idemKey, (e as Refusal).code); } catch { /* as above */ } }
           throw e;
         }
-        const result = { runId: started.runId, sessionId: started.sessionId, status: started.status, project: { id: entry.id, name: entry.name }, agent: a.agent, model: a.model, policy: a.policy, usedDefault, acceptedAt: new Date().toISOString() };
+        const result = { runId: started.runId, sessionId: started.sessionId, status: started.status, project: { id: entry.id, name: entry.name }, agent: a.agent, model: a.model, policy: a.policy, usedDefault, acceptedAt: new Date().toISOString(), ...(notice ? { notice } : {}) };
         try { deps.idem.finish(ctx.did, a.idemKey, result); } catch { /* the run exists; the key stays "starting", so a retry is reported in doubt rather than started again */ }
         try { p.store.append({ type: 'remote.session.requested', actor: { kind: 'system', runtime: 'agentontrack' }, payload: { fingerprint: ctx.device.fingerprint, idemKey: a.idemKey, outcome: 'started', projectId: entry.id, usedDefault, agent: a.agent, model: a.model, policy: a.policy, runId: started.runId, sessionId: started.sessionId } }); } catch { /* the run record itself carries source phone:fingerprint */ }
         return { ...result, deduped: false };

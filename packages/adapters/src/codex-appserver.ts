@@ -51,6 +51,9 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const THREAD = /^[\w-]{8,80}$/;
 const MODEL = /^\w[\w.:-]{0,79}$/;
 
+/** Every file a change touches, including where a moved file goes. */
+const changePaths = (c: any): string[] => [str(c?.path), str(c?.kind?.move_path), str(c?.kind?.movePath)].filter(Boolean);
+
 function itemTool(item: any): { tool: 'shell' | 'file' | 'mcp' | 'web' | 'other'; summary: string } | null {
   const t = str(item?.type);
   if (t === 'commandExecution') return { tool: 'shell', summary: str(item.command).slice(0, 300) };
@@ -99,12 +102,12 @@ export function parseApprovalRequest(method: string, params: any): ApprovalReque
   if (method === 'item/commandExecution/requestApproval') {
     const command = Array.isArray(params.command) ? params.command.map(str).join(' ') : str(params.command);
     if (!command) return null;
-    return { kind: 'command', ...base, command: command.slice(0, 2000), ...(str(params.cwd) ? { cwd: str(params.cwd) } : {}) };
+    return { kind: 'command', ...base, command: command.slice(0, 100_000), ...(str(params.cwd) ? { cwd: str(params.cwd) } : {}) };
   }
   if (method === 'item/fileChange/requestApproval') {
-    const paths = Array.isArray(params.changes) ? params.changes.map((c: any) => str(c?.path)).filter(Boolean) : [];
+    const paths = Array.isArray(params.changes) ? params.changes.flatMap(changePaths) : [];
     if (str(params.grantRoot)) paths.push(str(params.grantRoot));
-    return { kind: 'file', ...base, paths: paths.slice(0, 50) };
+    return { kind: 'file', ...base, paths: paths.slice(0, 1000) };
   }
   return null;
 }
@@ -183,7 +186,7 @@ export class CodexAppServer {
     if (method !== 'item/started' && method !== 'item/completed') return;
     const item = params?.item;
     if (item?.type !== 'fileChange' || !str(item.id)) return;
-    const paths = Array.isArray(item.changes) ? item.changes.map((c: any) => str(c?.path)).filter(Boolean) : [];
+    const paths = Array.isArray(item.changes) ? item.changes.flatMap(changePaths) : [];
     if (paths.length) { if (this.itemPaths.size > 500) this.itemPaths.clear(); this.itemPaths.set(str(item.id), paths); }
   }
 
@@ -200,7 +203,7 @@ export class CodexAppServer {
     if (req.kind === 'file' && !(req.paths ?? []).length) {
       const known = this.itemPaths.get(req.itemId) ?? [];
       if (!known.length) { this.o.onEvent({ kind: 'error', message: 'Declined a file change: Codex did not say which files it changes, so the policy could not be checked' }); this.send({ id, result: { decision: 'decline' } }); return; }
-      req.paths = known.slice(0, 50);
+      req.paths = known.slice(0, 1000);
     }
     let answer: ApprovalAnswer = 'decline';
     // A read-only run never has an approval accepted, whatever the callback would say: the narrowing must not depend on the callback.
@@ -262,6 +265,14 @@ export class CodexAppServer {
     this.threadId = id;
     this.o.onEvent({ kind: 'session', threadId: id });
     return id;
+  }
+
+  /** The account's rate limits, as Codex returned them (untrusted). Does not start a thread or use inference. Needs a client that was not started. */
+  async readRateLimits(): Promise<unknown> {
+    if (this.child) throw new Error('Codex app-server is already connected');
+    // The handshake is inside the try: a server that never answers it is ended too.
+    try { await this.openTransport(); return await this.request('account/rateLimits/read', {}); }
+    finally { this.kill(); }
   }
 
   /** Sends one prompt and resolves when the turn ends. */

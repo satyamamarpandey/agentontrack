@@ -143,7 +143,10 @@ test('a phone signed in to the same account is NOT trusted until the person appr
 test('after the person approves the phone, the project appears and shows live status', async () => {
   const approve = dpage.locator('[data-testid^=trust-]').first();
   did = ((await approve.getAttribute('data-testid')) ?? '').replace('trust-', '');
-  await dpage.locator(`select[name="level-${did}"]`).selectOption('control');
+  // "Look only" is preselected, and the radio sits beside its words rather than stretching across the row.
+  await expect(dpage.locator(`input[name="level-${did}"][value="view"]`)).toBeChecked();
+  expect((await dpage.locator(`input[name="level-${did}"][value="view"]`).boundingBox())!.width).toBeLessThan(30);
+  await dpage.locator(`input[name="level-${did}"][value="control"]`).check();
   await approve.click();
   const dialog = dpage.locator('[role=dialog]:not([data-testid=terminal-code-dialog])');
   await dialog.getByRole('button', { name: 'Confirm' }).click();
@@ -283,9 +286,9 @@ test('a second phone on the same account is a separate device: it needs its own 
     await expect(card.getByTestId('m-open')).toBeVisible({ timeout: 30_000 });
     await card.getByTestId('m-open').click();
     await pg.locator('[data-testid^=m-project-]').first().click();
+    await expect(pg.getByTestId('m-look-only')).toContainText('This phone can only look', { timeout: 60_000 });
     await pg.getByTestId('m-prompt').fill('Make another change');
-    await pg.getByTestId('m-send').click();
-    await expect(pg.getByTestId('m-result')).toContainText('approved to look, not to control', { timeout: 60_000 });
+    await expect(pg.getByTestId('m-send')).toBeDisabled();
     // Revoking the second phone does not touch the first.
     await dpage.getByTestId(`revoke-${did2}`).click();
     await expect(ppage.getByTestId('m-fresh')).toContainText('Live');

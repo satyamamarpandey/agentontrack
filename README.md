@@ -13,7 +13,7 @@ A free, open-source, local-first control layer for AI coding agents. It uses you
 - **States its own coverage.** Each record says whether the action was enforced or only partly visible.
 - **Withholds `VERIFIED`** unless your checks pass on the current code, no unauthorized change is open, and no sign of weakened tests is unreviewed. An agent saying "done" counts for nothing.
 - **Local dashboard** paired to your browser with a one-time code: goals, approvals, evidence, usage, safety.
-- **Plans and a phone remote.** A goal becomes editable phases with checks and limits; agents and models come from what your computer really reports. An optional phone page (installable) is a remote control for a computer you authorized (in the source, not in any download: it can also open folders you granted as projects): end-to-end encrypted, approved device by device at the computer, with no terminal and no code editing. See [Phone remote control](docs/workspace/PHONE.md).
+- **Plans and a phone remote.** A goal becomes editable phases with checks and limits; agents and models come from what your computer really reports. An optional phone page (installable) is a remote control for a computer you authorized (it can also open folders you granted as projects): end-to-end encrypted, approved device by device at the computer, with no terminal and no code editing. See [Phone remote control](docs/workspace/PHONE.md).
 - **A checkable record.** Append-only log, separate witness file and an optional passphrase-protected approver key. Tamper-evident under [stated assumptions](docs/security/integrity.md). Not immutable.
 
 ## Install
@@ -26,6 +26,23 @@ irm https://pandeysatyam.com/agentontrack/install.ps1 | iex           # Windows 
 Nothing else is needed, and it does not need administrator rights. VS Code: `code --install-extension agentontrack-vscode.vsix`, from the release files. [Install guide and troubleshooting](docs/install.md).
 
 ## Quick start
+
+From 1.0.0-rc.12 (a test version; the plain one-line commands above do not install it, so name the version once it is on the [releases page](https://github.com/satyamamarpandey/agentontrack/releases)):
+
+1. Paste the install command: `curl -fsSL https://pandeysatyam.com/agentontrack/install.sh | sh -s -- --version 1.0.0-rc.12`, or on Windows PowerShell `$env:AOT_VERSION = '1.0.0-rc.12'; irm https://pandeysatyam.com/agentontrack/install.ps1 | iex`.
+2. In a new terminal, type `agentontrack start`, pick your project folder and answer `y`.
+3. In the page that opens, click **Connect this computer** (choose **Allow** if your browser asks). Then click **Phone** (top right), **Open phone settings**, and **Link this computer to my account…**. Confirm with the code your terminal shows.
+4. Click **Phone** again and scan the QR code in that pop-up with your phone. On the phone, sign in, tap **Connect this phone**, then **They match: ask to connect**. On the computer, click **Phone**, **Manage phones**, then **Approve…**. The phone starts as **Look only**; you can choose to let it control instead.
+
+If something is different:
+
+- **macOS and Linux:** the link does not carry the code. Click **Open my workspace**, then **Check for AgentOnTrack**, and type the code your terminal shows.
+- **The website asks you to sign in:** sign in, then press Enter in the terminal for a new code.
+- **Safari:** open the local address your terminal prints. To link a phone you need the website, so use Chrome or Edge for that.
+
+Linking a phone needs an invited account on the website. You also need Claude Code or Codex installed and signed in.
+
+On earlier versions, including the stable download, set up in the terminal:
 
 ```sh
 cd your-project

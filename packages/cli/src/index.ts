@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { agentontrackHome, loadRegistry, approvalView, checkAnchor, isPendingLive, PhasePlanSchema, phaseViews, planSha, Project, pushAnchor, registerProject, routeIntent, suggestNext, type ProjectState } from '@agentontrack/core';
+import { agentontrackHome, guardProgramLookup, loadRegistry, approvalView, checkAnchor, isPendingLive, PhasePlanSchema, phaseViews, planSha, Project, pushAnchor, registerProject, routeIntent, suggestNext, type ProjectState } from '@agentontrack/core';
 import { spawnAgent } from './spawn-agent.js';
 import { adoptHookTrust, coverageFor, handleHookSafely, handleProviderHookSafely, installMcpClient, isProvider, MCP_CLIENTS, perplexityMcpConfig, PROVIDERS, providerInstalled, providerSelfTest, hermesHookConfig, hookSelfTest, hooksInstalled, installHooks, probeLocalModel, uninstallHooks, discoverModels, type RuntimeId } from '@agentontrack/adapters';
 import { runSelf, stableCommand, VERSION } from './self.js';
@@ -17,9 +17,16 @@ import { lockDashboard } from './dashboard-lock.js';
 import { assertRegistrable } from './registrable.js';
 import { keepAwakeWhile } from './keep-awake.js';
 import { accessCommand, loadSetup, remoteCommand, type RemoteContext } from './remote-cmds.js';
+import { browserUrl, openInBrowser, prepareStart, startMessage } from './start.js';
+
+// Our own agent version probes pass fixed arguments through cmd.exe on Windows, and Node warns about that (DEP0190) in the middle of the
+// dashboard's messages. Only that one warning is dropped.
+const emitWarning = process.emitWarning.bind(process) as (...a: unknown[]) => void;
+process.emitWarning = ((...a: unknown[]) => { if (!a.includes('DEP0190')) emitWarning(...a); }) as typeof process.emitWarning;
 
 // github.io redirects to the account's custom domain, so that domain is the only origin a browser reports.
 const PUBLIC_SITE_ORIGINS = ['https://pandeysatyam.com'];
+guardProgramLookup(); // Before anything starts another program.
 const argv = process.argv.slice(2);
 const opt = (name: string) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
 const rootFlag = opt('root');
@@ -78,6 +85,13 @@ async function remoteContext(): Promise<RemoteContext> {
     },
     requireTty, ask: askYesNo, print,
   };
+}
+
+async function askText(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await rl.question(question);
+  rl.close();
+  return answer;
 }
 
 async function askSecret(prompt: string): Promise<string> {
@@ -156,7 +170,42 @@ const nativeRuntime = (r: string | undefined) => {
   return r;
 };
 
-const ALL_COMMANDS = ['setup', 'doctor', 'providers', 'mcp-config', 'research', 'run', 'init', 'sync-docs', 'install', 'uninstall', 'status', 'dashboard', 'approver', 'goal', 'decision', 'policy', 'task', 'approvals', 'approve', 'deny', 'revoke', 'ack', 'verify', 'audit', 'anchor', 'probe', 'suggest', 'models', 'next', 'mcp', 'hook', 'self', 'version', 'access', 'remote'];
+const ALL_COMMANDS = ['setup', 'doctor', 'providers', 'mcp-config', 'research', 'run', 'init', 'sync-docs', 'install', 'uninstall', 'status', 'dashboard', 'approver', 'goal', 'decision', 'policy', 'task', 'approvals', 'approve', 'deny', 'revoke', 'ack', 'verify', 'audit', 'anchor', 'probe', 'suggest', 'models', 'next', 'mcp', 'hook', 'self', 'version', 'access', 'remote', 'start'];
+
+/** Runs the dashboard until it is stopped. With `open`, the public site is opened; on Windows it already holds a pairing code. */
+async function runDashboard(o: { root: string | null; allowPublic: boolean; extraOrigin?: string | undefined; open?: (url: string) => void }): Promise<void> {
+  // Before anything starts: a second dashboard would start a second phone link, and both would answer the phone.
+  const lock = lockDashboard(agentontrackHome());
+  if ('running' in lock) {
+    print(`A dashboard is already running (process ${lock.running.pid}, since ${lock.running.startedAt}), so this one is not started and no second phone link is made. Use that one, or stop it first.`);
+    process.exitCode = 1;
+    return;
+  }
+  process.on('exit', lock.release);
+  const { startCompanion } = await import('@agentontrack/companion');
+  const { extraOrigin } = o;
+  if (extraOrigin && !/^https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?$/i.test(extraOrigin)) { print('--allow-origin takes one https origin such as https://agentontrack.example.com, with no path and no wildcard.'); lock.release(); process.exitCode = 2; return; }
+  const allowSite = o.allowPublic || !!extraOrigin;
+  const packaged = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'benchmarks');
+  const c = await startCompanion({ ...(o.root === null ? {} : { root: o.root }), port: Number(opt('port') ?? (allowSite ? 47631 : 0)), selfCommand: selfCommand(), ...(existsSync(packaged) ? { benchmarksDir: packaged } : {}), onTerminalChallenge: (code: string, action: string) => print(`\nAn outside page or an editor asks to: ${action}\nIf that was you, type this code there: ${code}\n`), ...(allowSite ? { allowedOrigins: [...(o.allowPublic ? PUBLIC_SITE_ORIGINS : []), ...(extraOrigin ? [extraOrigin] : [])] } : {}) });
+  if (allowSite && !o.open) print('The public AgentOnTrack site may now connect, but only with the pairing code below. Anything it changes also needs a code shown here, so a compromised page cannot act on its own. Without --allow-public-site, the local address below works with no outside origin at all.');
+  // With `open`, a person is waiting to be taken to the site.
+  const announce = () => {
+    const code = c.newPairingCode();
+    print(o.open
+      ? startMessage(code, c.url)
+      : `AgentOnTrack dashboard: ${c.url}\nPairing code (one use, 5 minutes): ${code}\nPress Enter for a new code. Press Ctrl+C to stop.`);
+    return code;
+  };
+  const first = announce();
+  o.open?.(browserUrl(first));
+  // Enter opens nothing, so only the new code is printed.
+  createInterface({ input: process.stdin }).on('line', () => { print(`New pairing code: ${c.newPairingCode()}`); });
+  process.on('exit', keepAwakeWhile(() => !!loadSetup(agentontrackHome()).keepAwake));
+  // Ctrl+C, a terminal closing or a service stop: end the agents this dashboard started (and what they started) before exiting, so none keeps working unseen.
+  let closing = false;
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { if (closing) return; closing = true; void c.close().catch(() => undefined).finally(() => process.exit(0)); });
+}
 
 async function main(): Promise<void> {
   const [cmd, sub, arg] = argv;
@@ -188,29 +237,14 @@ async function main(): Promise<void> {
         serveStdio(() => createServer(root, sub ?? 'mcp-client'));
       }
       return;
-    case 'dashboard': {
+    case 'dashboard':
       requireTty('agentontrack dashboard');
-      // Before anything starts: a second dashboard would start a second phone link, and both would answer the phone.
-      const lock = lockDashboard(agentontrackHome());
-      if ('running' in lock) {
-        print(`A dashboard is already running (process ${lock.running.pid}, since ${lock.running.startedAt}), so this one is not started and no second phone link is made. Use that one, or stop it first.`);
-        process.exitCode = 1;
-        return;
-      }
-      process.on('exit', lock.release);
-      const { startCompanion } = await import('@agentontrack/companion');
-      const extraOrigin = opt('allow-origin');
-      if (extraOrigin && !/^https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?$/i.test(extraOrigin)) { print('--allow-origin takes one https origin such as https://agentontrack.example.com, with no path and no wildcard.'); lock.release(); process.exitCode = 2; return; }
-      const allowSite = has('allow-public-site') || !!extraOrigin;
-      const packaged = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'benchmarks');
-      const c = await startCompanion({ ...(has('no-project') ? {} : { root }), port: Number(opt('port') ?? (allowSite ? 47631 : 0)), selfCommand: selfCommand(), ...(existsSync(packaged) ? { benchmarksDir: packaged } : {}), onTerminalChallenge: (code: string, action: string) => print(`\nAn outside page or an editor asks to: ${action}\nIf that was you, type this code there: ${code}\n`), ...(allowSite ? { allowedOrigins: [...(has('allow-public-site') ? PUBLIC_SITE_ORIGINS : []), ...(extraOrigin ? [extraOrigin] : [])] } : {}) });
-      if (allowSite) print('The public AgentOnTrack site may now connect, but only with the pairing code below. Anything it changes also needs a code shown here, so a compromised page cannot act on its own. Without --allow-public-site, the local address below works with no outside origin at all.');
-      print(`AgentOnTrack dashboard: ${c.url}\nPairing code (one use, 5 minutes): ${c.newPairingCode()}\nPress Enter for a new code. Press Ctrl+C to stop.`);
-      createInterface({ input: process.stdin }).on('line', () => print(`New pairing code: ${c.newPairingCode()}`));
-      process.on('exit', keepAwakeWhile(() => !!loadSetup(agentontrackHome()).keepAwake));
-      // Ctrl+C, a terminal closing or a service stop: end the agents this dashboard started (and what they started) before exiting, so none keeps working unseen.
-      let closing = false;
-      for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { if (closing) return; closing = true; void c.close().catch(() => undefined).finally(() => process.exit(0)); });
+      await runDashboard({ root: has('no-project') ? null : root, allowPublic: has('allow-public-site'), extraOrigin: opt('allow-origin') });
+      return;
+    case 'start': {
+      const { unsuitableProjectRoot } = await import('@agentontrack/companion');
+      const ready = await prepareStart({ ...await remoteContext(), cwd: root, userHome: homedir(), askText, open: openInBrowser, unsuitable: unsuitableProjectRoot });
+      if (ready.run) await runDashboard({ root: ready.root, allowPublic: true, open: openInBrowser });
       return;
     }
     case 'access':
@@ -545,7 +579,7 @@ async function main(): Promise<void> {
       return;
     default:
       if (await workspaceCommand(cmd, sub, arg, { root, argv, json: JSON_OUT, opt, has, human, confirm, withProject, print }, ALL_COMMANDS)) return;
-      print(`AgentOnTrack ${VERSION}\nStart with: agentontrack setup\nCommands: project|agents|team|worktree|handoff|failover|usage|completion|setup|doctor|providers|mcp-config|research|run|init|sync-docs|install|uninstall|status|dashboard|approver|goal|decision|policy|task|approvals|approve|deny|revoke|ack|verify|audit|anchor|probe|suggest|mcp|hook|self|version|access|remote`);
+      print(`AgentOnTrack ${VERSION}\nStart with: agentontrack start\nCommands: start|project|agents|team|worktree|handoff|failover|usage|completion|setup|doctor|providers|mcp-config|research|run|init|sync-docs|install|uninstall|status|dashboard|approver|goal|decision|policy|task|approvals|approve|deny|revoke|ack|verify|audit|anchor|probe|suggest|mcp|hook|self|version|access|remote`);
       process.exitCode = cmd ? 1 : 0;
   }
 }

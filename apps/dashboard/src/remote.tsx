@@ -5,7 +5,21 @@ import { useHuman } from './human';
 import { Loading, useLoad } from './ui';
 
 interface Device { did: string; name: string; level: 'view' | 'control'; fingerprint: string; trustedAt: string; revokedAt?: string }
-interface Status { exists: boolean; linked?: boolean; running?: boolean; online?: boolean; lastError?: string; degraded?: 'quota' | null; computerId?: string; name?: string; fingerprint?: string; devices?: Device[]; pending?: { did: string; name: string; fingerprint: string }[]; maxUsdPerRun?: number }
+interface Status { allowMobileExecution?: boolean; exists: boolean; linked?: boolean; running?: boolean; online?: boolean; lastError?: string; degraded?: 'quota' | null; computerId?: string; name?: string; fingerprint?: string; devices?: Device[]; pending?: { did: string; name: string; fingerprint: string }[]; maxUsdPerRun?: number }
+
+/** The one question asked before a phone is approved. "Look only" stays the choice until a person picks the other. */
+export function PhoneLevelChoice({ did, level, onChange }: { did: string; level: 'view' | 'control'; onChange: (l: 'view' | 'control') => void }) {
+  const option = (value: 'view' | 'control', title: string, explain: string) => (
+    <label className="check"><input type="radio" name={`level-${did}`} value={value} checked={level === value} onChange={() => onChange(value)} /> <span><b>{title}</b><br /><span className="muted small">{explain}</span></span></label>
+  );
+  return (
+    <fieldset className="stack">
+      <legend>What may this phone do?</legend>
+      {option('view', 'Look only', 'It sees your projects and progress. It cannot start or change anything.')}
+      {option('control', 'Look and control', 'It can also start and stop tasks, and approve small file changes. Pushing, deploying and deleting are still approved only here.')}
+    </fieldset>
+  );
+}
 
 /**
  * Link this computer to the person's own account, and approve phones one by one. The phone is a remote control for projects that already
@@ -53,7 +67,8 @@ function PhoneLinkCard() {
       {dialog}
       <h2>Phone access <span className="badge muted" data-testid="experimental">experimental</span></h2>
       <p className="muted small" data-testid="experimental-note">Experimental. Phone control has been tested against local emulators only, not against a real Firebase project or a physical phone. Do not rely on it to stop an agent.</p>
-      <p className="muted small">Your phone can view the projects already on this computer, follow progress, stop a run and approve file changes while this computer is online. Starting an agent from the phone is off until you turn it on here. Linking a phone needs your account and an approval on this computer. It does not use the desktop's 127.0.0.1 address.</p>
+      <p className="muted small">Your phone can view the projects already on this computer, follow progress, stop a run and approve file changes while this computer is online. Linking a phone needs your account and an approval on this computer.</p>
+      <p className="small" data-testid="phone-start">{s.allowMobileExecution ? 'Starting agents from a phone is on, for phones that may look and control.' : <>Starting agents from a phone is off. <button className="link" onClick={() => ask({ title: 'Let phones start agents', detail: <p className="small">A phone you allow to control will be able to start agents on this computer.</p>, path: '/api/settings/mobile-execution', body: { allow: true } })} data-testid="phone-start-on">Turn it on…</button></>}</p>
       <p><a className="btn" href="https://pandeysatyam.com/agentontrack/dashboard/?m=1" target="_blank" rel="noopener noreferrer" data-testid="phone-preview-url">Open phone controller (experimental)</a></p>
       <details className="small"><summary>How phone access works</summary><p>Sign in on your phone using the same account, compare device fingerprints, and approve the phone here. The Firebase relay carries encrypted messages. The desktop must remain online. Dangerous actions such as publishing, deletion and deployment still require approval at the desktop.</p></details>
       {msg ? <div className="alert bad" role="alert">{msg}</div> : null}
@@ -79,7 +94,7 @@ function PhoneLinkCard() {
               <div key={d.did} className="stack">
                 <p className="small">{d.name || 'A phone'}. Its fingerprint: <code>{d.fingerprint}</code>. Approve it only if the same fingerprint is on your phone&apos;s screen.</p>
                 <div className="row wrap">
-                  <label>It may<select value={level[d.did] ?? 'view'} onChange={(e) => setLevel({ ...level, [d.did]: e.target.value as 'view' | 'control' })} name={`level-${d.did}`}><option value="view">Look only</option><option value="control">Look and control</option></select></label>
+                  <PhoneLevelChoice did={d.did} level={level[d.did] ?? 'view'} onChange={(l) => setLevel({ ...level, [d.did]: l })} />
                   <button className="btn small primary end-self" onClick={() => ask({ title: 'Approve this phone', detail: <div className="stack small"><p>{d.name || 'A phone'} with fingerprint <code>{d.fingerprint}</code> will be able to {(level[d.did] ?? 'view') === 'control' ? 'see your projects and control them: start and stop runs, pause and continue plans, decline approvals, and approve small file writes. It can never approve a push, a deploy or a deletion.' : 'see your projects, but not change anything.'}</p></div>, path: '/api/remote/devices/trust', body: { did: d.did, level: level[d.did] ?? 'view', fingerprint: d.fingerprint } })} data-testid={`trust-${d.did}`}>Approve…</button>
                 </div>
               </div>
@@ -91,6 +106,7 @@ function PhoneLinkCard() {
             <ul className="list" data-testid="phone-devices">{(s.devices ?? []).filter((d) => !d.revokedAt).map((d) => (
               <li key={d.did} className="row wrap">
                 <span className="grow"><b>{d.name}</b> <span className="badge">{d.level === 'control' ? 'look and control' : 'look only'}</span><br /><span className="muted small">fingerprint {d.fingerprint}, approved {new Date(d.trustedAt).toLocaleDateString()}</span></span>
+                {d.level === 'view' ? <button className="btn small" onClick={() => ask({ title: 'Let this phone control', detail: <p className="small">{d.name} will be able to start and stop tasks, and approve small file changes. Pushing, deploying and deleting are still approved only here.</p>, path: '/api/remote/devices/level', body: { did: d.did, level: 'control' } })} data-testid={`allow-control-${d.did}`}>Let it control…</button> : null}
                 <button className="btn small" onClick={async () => { setMsg(''); try { await post('/api/remote/devices/revoke', { did: d.did }); st.reload(); } catch (e) { setMsg((e as Error).message); } }} data-testid={`revoke-${d.did}`}>Revoke</button>
               </li>))}</ul>
           )}
@@ -120,6 +136,8 @@ export function DefaultProjectCard() {
   const { ask, dialog } = useHuman(() => st.reload());
   if (isDemo()) return null;
   if (!st.data) return <Loading error={st.error} />;
+  // Before this computer is linked, the one way to set up phone access is the card above.
+  if (!st.data.exists && accountsEnabled()) return null;
   const dp = st.data.defaultProject ?? null;
   const choices = (projects.data ?? []).filter((r) => !r.archived && !r.missing);
   const chosen = choices.find((r) => r.id === (pick || dp?.projectId || ''));
@@ -128,7 +146,7 @@ export function DefaultProjectCard() {
     <section className="card stack" data-testid="default-project" aria-labelledby="dp-h">
       {dialog}
       <h2 id="dp-h">Default project for mobile sessions</h2>
-      <p className="muted small">A phone you have approved to control may start a <b>new</b> agent session in this one project, and only here. It never chooses a folder: it can only ask for &quot;the default project&quot;, and this computer decides what that means. Anything dangerous, such as a push, a deploy or a deletion, is still approved on this computer, never from the phone. With no default project set, a phone cannot start new sessions.</p>
+      <p className="muted small">The project a phone starts in when you do not choose another one. Pushing, deploying and deleting are still approved only on this computer.</p>
       {msg ? <div className="alert bad" role="alert">{msg}</div> : null}
       {!st.data.exists ? (
         <div className="stack">
@@ -143,7 +161,7 @@ export function DefaultProjectCard() {
               <span className={`badge ${dp.valid ? 'good' : 'bad'}`} data-testid="dp-valid">{dp.valid ? 'available' : 'not available'}</span><br />
               <span className="muted">Folder: <code data-testid="dp-path">{dp.path}</code></span>
               {dp.valid ? null : <><br /><span className="alert warn small" role="status">A phone cannot start sessions here: the project is archived, unregistered, or its folder is not the one that was chosen. Choose it again, or clear it.</span></>}
-            </> : <>No default project is set. A phone cannot start new sessions.</>}
+            </> : <>No default project is set.</>}
           </p>
           <div className="row wrap">
             <label>Project

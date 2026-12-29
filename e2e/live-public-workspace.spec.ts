@@ -149,7 +149,7 @@ test('deployed site, workspace composer: pair, connect, goal, task, denied and a
 
     await page.getByRole('tab', { name: 'Verification', exact: true }).click();
     await page.getByTestId('ws-verify').click();
-    await expect(page.locator('.ws-bottom').getByText('VERIFIED', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.ws-bottom').getByText('Checked', { exact: true })).toBeVisible({ timeout: 30_000 });
     await go(page, 'Evidence');
     await expect(page.getByTestId('receipt').first()).toContainText('independent-run');
     await go(page, 'Usage');

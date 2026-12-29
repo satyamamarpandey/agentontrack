@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { driftBrief, findDrift } from './drift.js';
+import { ownCommandEnv } from './program-lookup.js';
 import { randomBytes, type KeyObject } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
@@ -916,7 +917,7 @@ export class Project {
       let outputSha256: string | undefined;
       const started = Date.now();
       if (c.kind === 'command') {
-        const r = spawnSync(c.command ?? '', { cwd: this.root, shell: true, encoding: 'utf8', timeout: c.timeoutMs, maxBuffer: 32 * 1024 * 1024 });
+        const r = spawnSync(c.command ?? '', { cwd: this.root, shell: true, env: ownCommandEnv(), encoding: 'utf8', timeout: c.timeoutMs, maxBuffer: 32 * 1024 * 1024 });
         const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
         outputSha256 = sha256(out);
         passed = !r.error && r.status === c.expectExit;

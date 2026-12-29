@@ -134,7 +134,7 @@ test('real Claude Code through the web workspace composer, end to end', async ({
   // 9. Verify, in the Verification tab: a real check, a receipt, VERIFIED.
   await page.getByRole('tab', { name: 'Verification', exact: true }).click();
   await page.getByTestId('ws-verify').click();
-  await expect(page.locator('.ws-bottom').getByText('VERIFIED', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.ws-bottom').getByText('Checked', { exact: true })).toBeVisible({ timeout: 30_000 });
 
   // 10. The dashboard agrees with the record.
   await go(page, 'Evidence');

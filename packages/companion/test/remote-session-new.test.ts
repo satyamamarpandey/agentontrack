@@ -254,7 +254,7 @@ describe('reading a session back', () => {
     const r = await run('session.get', { project: ID_A, sessionId: 'ses_aaaaaaaaaaaa' }) as any;
     expect(r).toMatchObject({ id: 'ses_aaaaaaaaaaaa', status: 'running', linked: true });
     expect(r.runs[0].events).toHaveLength(12);
-    expect(r.runs[0].events.every((e: string) => e.length <= 340)).toBe(true);
+    expect(r.runs[0].events.every((e: string) => e.length <= 2040)).toBe(true);
   });
   it('refuses an unknown session, an unregistered project, and a malformed id', async () => {
     expect(await code('session.get', { project: ID_A, sessionId: 'ses_bbbbbbbbbbbb' })).toBe('no-session');

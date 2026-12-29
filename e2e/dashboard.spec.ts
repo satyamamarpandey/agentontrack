@@ -94,7 +94,7 @@ test('goal and task through the UI, recorded by the engine', async ({ page, env 
   await expect(page.getByRole('dialog')).toContainText('node -e "process.exit(0+0)"');
   await confirmDialog(page);
   await page.getByRole('button', { name: 'Verify now' }).click();
-  await expect(page.getByRole('listitem').filter({ hasText: 'Add parser' }).getByText('VERIFIED')).toBeVisible();
+  await expect(page.getByRole('listitem').filter({ hasText: 'Add parser' }).getByText('Checked', { exact: true })).toBeVisible();
   const st = env.project((p) => p.state());
   expect(st.goal?.statement).toBe('Ship the parser');
   expect(st.receipts[0]).toMatchObject({ passed: true, source: 'independent-run' });

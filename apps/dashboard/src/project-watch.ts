@@ -23,3 +23,12 @@ export function keepCurrent(ask: () => Promise<any>, publishedAt: () => string |
   const every = setInterval(() => void tick(), POLL_MS);
   return () => { stopped = true; clearTimeout(first); clearInterval(every); };
 }
+
+/** The desktop's project list: a folder opened from a phone adds a project while the page is open. */
+export const PROJECTS_POLL_MS = 5000;
+const listKey = (rows: any[]): string => rows.map((p) => `${p.id}:${!!p.archived}:${!!p.missing}`).join();
+export function watchProjects(ask: () => Promise<any[]>, shown: any[], changed: (rows: any[]) => void, hidden: () => boolean = () => document.hidden): () => void {
+  let stopped = false;
+  const every = setInterval(() => { if (!hidden()) void ask().then((rows) => { if (!stopped && listKey(rows) !== listKey(shown)) changed(rows); }).catch(() => undefined); }, PROJECTS_POLL_MS);
+  return () => { stopped = true; clearInterval(every); };
+}

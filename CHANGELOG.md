@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.0-rc.12 (pre-release): one command to start
+
+- **The Windows installer failed in a normal PowerShell window** with `no build for .`, for rc.11 and earlier. Nothing was installed. It now reads the processor type from the system settings, and it works in the same window.
+- **`agentontrack start`** is the one command after installing. The first time it asks for your projects folder and shows what it will change before you agree. It then runs the dashboard and opens the website with a one-time pairing code, which is removed from the address bar at once. It runs only in a terminal; agents are refused it.
+- **Phone set-up is simpler.** The phone pop-up shows a full link and a QR code. Linking takes one terminal code, and the password is not shown. Approving a phone asks "What may this phone do?", with "Look only" already chosen. A look-only phone is told why it cannot start tasks and how to change that at the computer.
+- **Windows security fix (rc.11 and earlier are affected).** A program left in a project folder, for example `git.exe`, could be run in place of the real one. An agent can write to that folder, so this ran it outside the gate. AgentOnTrack now stops Windows looking in the current folder first; your own check commands find programs as before.
+- **Found and fixed before release:** on Windows, `agentontrack start` could run a `rundll32` program placed in the folder you started it from; on macOS and Linux, other users of the computer could see the pairing code in the list of running programs.
+- **A drive or your home folder is no longer added as a project** when the dashboard starts there.
+- **The website** shows one install command for your system with a Copy button, then four steps. An invitation is kept if you leave the page to confirm your email, in the same browser.
+- Short answers on the phone and in the dashboard are no longer cut off.
+- The dashboard shows task states in plain words: `VERIFIED` reads "Checked", and a finished task with no passing check reads "Done, not checked".
+- **NOT TESTED: a physical phone, scanning the QR code, linking against the live account service, the Windows PATH change from a new installation, macOS and Linux, and 32-bit or Arm Windows.**
+
 ## 1.0.0-rc.11 (pre-release): voice, limits, folders from the phone
 
 - **Folders from the phone.** Give a folder or a whole drive to your phones at the computer (`agentontrack access add`). A phone can then see folder names, and if allowed to control, create folders, open them as isolated projects and start several agents. `agentontrack remote setup` turns on phone starts, start-at-login and keep-awake in one step. Details: the maintainers' record "REMOTE_FOLDERS.md" (not published).

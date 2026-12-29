@@ -137,8 +137,8 @@ const OPAQUE_RUNNERS = new Set(['python', 'python3', 'py', 'node', 'deno', 'bun'
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'powershell', 'pwsh']);
 const PREFIXES = new Set(['sudo', 'command', 'time', 'nohup', 'nice', 'exec', 'env', 'xargs', 'busybox']);
 const STATE_REF = /(^|[\\/\s"'=])\.agentontrack([\\/\s"']|$)/;
-const SELF_CMD = /\b(agentontrack|aot)(\.js|\.cmd)?\b\s+(approve|deny|revoke|goal|policy|task|ack|accept|uninstall|dashboard|approver|audit|anchor|self)\b/i;
-const SELF_VERBS = new Set('approve deny revoke goal policy task ack accept uninstall dashboard approver audit anchor self access remote'.split(' '));
+const SELF_CMD = /\b(agentontrack|aot)(\.js|\.cmd)?\b\s+(approve|deny|revoke|goal|policy|task|ack|accept|uninstall|dashboard|approver|audit|anchor|self|start)\b/i;
+const SELF_VERBS = new Set('approve deny revoke goal policy task ack accept uninstall dashboard approver audit anchor self access remote start'.split(' '));
 /** Words that may stand in front of the program being run. */
 const RUNNERS = new Set('node npx npm pnpm yarn bun bunx exec x dlx run sudo env command time nohup nice timeout stdbuf setsid script winpty unbuffer xargs call start start-process saps cmd bash sh zsh dash powershell pwsh & .'.split(' '));
 /** AgentOnTrack's command line by any of its names: the launcher, the package, or the script the launcher starts. */
@@ -155,11 +155,15 @@ function ownScript(token: string, text: string): boolean {
   return self === t || (t.endsWith('cli/dist/index.js') && self.endsWith(`/${t}`));
 }
 
+/** The value given to --root or --project, with any quoted part kept whole: a folder name may hold spaces. */
+const FOLDER_VALUE = /(--(?:root|project)["'`^]?\s+)(?:\\ |[^\s"';|&]|"[^"\n]*"|'[^'\n]*')+/gi;
+
 /** Whether the command runs that command line to change what is allowed, however the program is spelled. */
 function runsSelf(command: string): boolean {
-  const unquoted = command.replace(/["'`^]/g, '');
+  // Read as written, and again with each folder value as one word. The second reading only adds: it cannot hide what the first one finds.
+  const readings = [command, command.replace(FOLDER_VALUE, '$1x')].map((c) => c.replace(/["'`^]/g, ''));
   // A backslash is read both as a Windows separator and as a shell escape.
-  for (const text of [unquoted.replace(/\\/g, '/'), unquoted.replace(/\\/g, '')]) {
+  for (const text of readings.flatMap((r) => [r.replace(/\\/g, '/'), r.replace(/\\/g, '')])) {
     for (const piece of text.split(/[;|\n(){}]|&&/)) {
       const t = piece.split(/[\s,]+/).filter(Boolean);
       for (let i = 0; i < t.length; i++) {

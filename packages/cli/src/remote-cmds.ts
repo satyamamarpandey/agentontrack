@@ -29,6 +29,8 @@ export interface RemoteContext {
   /** A yes/no question; anything but yes is no. */
   ask(question: string): Promise<boolean>;
   print(s: string): void;
+  /** Set by `start`, which runs the dashboard itself right after setup. */
+  starting?: boolean;
 }
 
 interface SetupState {
@@ -112,7 +114,7 @@ export async function accessCommand(sub: string | undefined, arg: string | undef
 
 const phoneSettingPath = (c: RemoteContext) => join(c.home, 'settings.json');
 
-const LINUX_UNTESTED = 'Start at login is NOT TESTED on Linux and may not start: some desktops run it without a terminal, and the dashboard needs one. After your next login, check that "agentontrack remote status" says the dashboard is running; if not, start it yourself: agentontrack dashboard --allow-public-site';
+const LINUX_UNTESTED = 'Start at login is NOT TESTED on Linux and may not start: some desktops run it without a terminal, and the dashboard needs one. After your next login, check that "agentontrack remote status" says the dashboard is running; if not, start it yourself: agentontrack start';
 
 async function setup(c: RemoteContext, folder: string | undefined): Promise<void> {
   c.requireTty('agentontrack remote setup');
@@ -122,7 +124,16 @@ async function setup(c: RemoteContext, folder: string | undefined): Promise<void
   readSettings(phoneSettingPath(c)); // Refused before the question, not after it.
   const project = c.projects[0] ?? null;
   const files = autostartFiles(c.platform, c.dirs, { node: c.node, cli: c.cli, root: project });
-  const ok = await agreed(c, 'agentontrack remote setup', [
+  // `start` is what a new person runs: the same four changes in plain words, with the file named rather than printed.
+  const ok = await agreed(c, 'agentontrack remote setup', c.starting ? [
+    'This will:',
+    path ? `1. Give phones this folder: ${path}\n   ${reachNote(path)}` : `1. Keep the folders already given: ${existing.map((r) => r.path).join(', ')}`,
+    '2. Let phones you approve start tasks here while you are away.',
+    `3. Start AgentOnTrack each time you log in, using this file: ${files.map((f) => f.path).join(', ')}\n   While it runs, the public AgentOnTrack website can connect to it, only with a code shown on this computer.`,
+    '4. Keep this computer from going to sleep on its own while AgentOnTrack runs.',
+    ...(c.platform === 'linux' ? [LINUX_UNTESTED] : []),
+    'You can undo all of it with: agentontrack remote off',
+  ] : [
     'This will:',
     path ? `1. Give phones this folder: ${path}\n   ${reachNote(path)}` : `1. Keep the folders already given: ${existing.map((r) => r.path).join(', ')}`,
     '2. Let phones that you approved to control start agents on this computer, without you at it.',
@@ -145,9 +156,11 @@ async function setup(c: RemoteContext, folder: string | undefined): Promise<void
   writeJson(setupPath(c.home), { ...state, keepAwake: true });
   c.print(runningDashboard(c.home)
     ? 'Done. The dashboard that is running picks this up.'
+    : c.starting
+    ? 'Done.'
     : c.platform === 'linux'
       ? `Done. ${LINUX_UNTESTED}`
-      : 'Done. It starts at your next login. To start it now: agentontrack dashboard --allow-public-site');
+      : 'Done. It starts at your next login. To start it now: agentontrack start');
 }
 
 function status(c: RemoteContext): void {

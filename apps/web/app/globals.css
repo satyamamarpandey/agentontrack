@@ -523,3 +523,9 @@ tr.clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: -
   .nav-toggle-label { display: none; }
   .btn.small.nav-toggle { padding: 4px 7px; }
 }
+
+/* Install: the one command, big; everything else folded. */
+.term.big-cmd { font-size: 17px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+details.fold { border-top: 1px solid var(--border); padding: 12px 0; margin: 12px 0; }
+details.fold > summary { cursor: pointer; font-weight: 600; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

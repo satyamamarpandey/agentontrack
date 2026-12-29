@@ -86,5 +86,9 @@ fi
 
 "$BIN/agentontrack" --version >/dev/null || fail "installed, but the program did not start."
 echo "AgentOnTrack $VER is installed in $APP"
-if [ "$ADD_PATH" = 1 ]; then echo "Open a new terminal, or run: export PATH=\"$BIN:\$PATH\""; else echo "Add this to your PATH: $BIN"; fi
-echo "Then, in a project folder: agentontrack setup"
+# A piped script cannot change the PATH of the shell that ran it.
+if [ "$ADD_PATH" != 1 ]; then echo "Next, run: \"$BIN/agentontrack\" start"
+else case ":$PATH:" in
+  *":$BIN:"*) echo "Next, run: agentontrack start" ;;
+  *) echo "Next, open a new terminal and run: agentontrack start" ;;
+esac; fi

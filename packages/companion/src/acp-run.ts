@@ -60,7 +60,7 @@ export class AcpRun {
       onUnasked: (c) => this.judgeUnasked(c),
       onEvent: (e) => {
         if (e.kind === 'session') { this.sessionId = e.sessionId; d.onSession(e.sessionId); }
-        else if (e.kind === 'message') d.say(e.text.slice(0, 400));
+        else if (e.kind === 'message') d.say(e.text.slice(0, 4000));
         else if (e.kind === 'commands') d.onCommands(e.names);
         else if (e.kind === 'mode') d.say(`[mode] ${e.id}`);
         else if (e.kind === 'error') d.say(`error: ${e.message}`);

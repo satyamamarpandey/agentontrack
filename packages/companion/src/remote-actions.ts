@@ -148,6 +148,8 @@ const Schemas = {
 } as const;
 type ActionName = keyof typeof Schemas;
 
+/** A run line of this length is sent whole, so a short answer is not cut off on the phone. */
+const RUN_LINE_MAX = 2000;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n… (cut: ${s.length - n} more characters)` : s);
 
 export function snapshotOf(entry: Registered, p: Project, deps: Pick<ExecDeps, 'isRunning' | 'recentRuns' | 'limitsView'>, agents: AgentFact[] = []) {
@@ -164,7 +166,7 @@ export function snapshotOf(entry: Registered, p: Project, deps: Pick<ExecDeps, '
       goal: view.plan.goal, mode: view.plan.mode, approved: view.approved, version: view.version, limits: view.plan.limits, spent: view.spent,
       phases: view.plan.phases.map((ph: any) => { const v = view.views.find((x: any) => x.id === ph.id); return { id: ph.id, title: ph.title, kind: ph.kind, agent: ph.agent ?? view.plan.defaults[ph.role]?.agent ?? null, model: ph.model ?? null, state: ph.state, status: v?.status, why: v?.why, runs: v?.runs ?? 0, checks: ph.acceptance.filter((x: any) => x.kind === 'command').length }; }),
     } : null,
-    runs: deps.recentRuns(entry.id).slice(-4).map((r) => ({ id: r.id, status: r.status, started: r.started, tail: r.events.slice(-12).map((e) => clip(e, 300)) })),
+    runs: deps.recentRuns(entry.id).slice(-4).map((r) => ({ id: r.id, status: r.status, started: r.started, tail: r.events.slice(-12).map((e) => clip(e, RUN_LINE_MAX)) })),
     approvals: pending.map((x) => ({ id: x.id, kind: x.effect.kind, target: clip(String(x.effect.target), 200), reason: clip(String(x.reason), 200), runtime: x.runtime, fromPhone: PHONE_MAY_APPROVE.has(x.effect.kind) && !NEEDS_DESKTOP_REASON.test(String(x.reason)) })),
     receipts: s.receipts.slice(-8).map((r) => ({ seq: r.seq, ts: r.ts, criterion: r.criterionId, passed: r.passed, source: r.source, observed: clip(String(r.observed ?? ''), 160) })),
     usage: { sessions: a.totals.sessions, input: a.totals.input, output: a.totals.output, costUsd: a.totals.costUsd, providerReported: a.totals.providerReported, tasks: a.tasks.length, verified: a.taskTotals.VERIFIED ?? 0, runWallClockMs: a.time.runWallClockMs },
@@ -226,7 +228,7 @@ export function makeExecutor(deps: ExecDeps): Executor {
         return deps.setGoal(entry, p, a.statement, ctx.device.fingerprint);
       }
       // A tail only, as for one session. run.stop ends one of these.
-      case 'sessions.running': return { sessions: (deps.runningSessions?.() ?? []).slice(0, 10).map(({ events, ...r }) => ({ ...r, tail: events.slice(-12).map((e) => clip(e, 300)) })) };
+      case 'sessions.running': return { sessions: (deps.runningSessions?.() ?? []).slice(0, 10).map(({ events, ...r }) => ({ ...r, tail: events.slice(-12).map((e) => clip(e, RUN_LINE_MAX)) })) };
       case 'prompt.refine': return deferred().refine(a.text, a.runtime);
       case 'queue.add': {
         const { entry, p } = where();
@@ -281,7 +283,7 @@ export function makeExecutor(deps: ExecDeps): Executor {
         return { path: d.path, before: d.before === null ? null : clip(d.before, MAX_DIFF), after: d.after === null ? null : clip(d.after, MAX_DIFF) };
       }
       case 'models.list': return deps.models();
-      case 'agents.list': return { agents: await deps.agents(a.project ? where().entry.root : undefined) };
+      case 'agents.list': return { agents: await deps.agents(a.project ? where().entry.root : undefined), level: ctx.device.level };
       case 'run.start': {
         const { entry, p } = where();
         if (full()) throw new Refusal('busy', BUSY);
@@ -297,7 +299,7 @@ export function makeExecutor(deps: ExecDeps): Executor {
         const d = deps.sessionDetail?.(p, a.sessionId) ?? null;
         if (!d) throw new Refusal('no-session', 'That session is not in this project.');
         // A tail only, clipped: a phone reads progress, not a transcript.
-        return { ...d, runs: d.runs.map((r) => ({ id: r.id, status: r.status, events: r.events.slice(-12).map((e) => clip(e, 300)) })) };
+        return { ...d, runs: d.runs.map((r) => ({ id: r.id, status: r.status, events: r.events.slice(-12).map((e) => clip(e, RUN_LINE_MAX)) })) };
       }
       case 'session.status': {
         if (!deps.idem?.peek) throw new Refusal('unavailable', 'This computer cannot report on sessions started from a phone.');

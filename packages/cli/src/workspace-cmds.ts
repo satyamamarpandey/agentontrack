@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { acceptHandoff2, buildHandoff, computeAnalytics, listHandoffs, loadHandoff, loadRegistry, planWorkflow, Project, registerProject, removeRegistered, renderHandoffMarkdown, saveHandoff, updateRegistered, validateHandoff, verifyHandoffFile, type Registered } from '@agentontrack/core';
 import { failoverOptions, PROVIDERS, providerInstalled, providerSelfTest, runtimeFacts, uninstallHooks } from '@agentontrack/adapters';
 import { assertRegistrable } from './registrable.js';
+import { resolveOnWindows, spawnAgent } from './spawn-agent.js';
 
 /**
  * The commands that make the terminal a peer of the website and the editors. Each one reads or changes the same record, through the same
@@ -33,8 +34,10 @@ function table(ctx: Ctx, rows: Record<string, unknown>[], columns: string[]): vo
 }
 
 const version = (bin: string, args: string[]) => {
-  const r = spawnSync(bin, args, { encoding: 'utf8', shell: process.platform === 'win32', timeout: 15_000, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } });
-  return r.status === 0 ? r.stdout.trim().split('\n')[0]! : null;
+  // Not installed: stop here. By name alone, Windows would also run a program of that name lying in the current folder.
+  if (process.platform === 'win32' && !resolveOnWindows(bin)) return null;
+  const r = spawnAgent(bin, args, { encoding: 'utf8', timeout: 15_000, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } });
+  return r.status === 0 ? String(r.stdout).trim().split('\n')[0]! : null;
 };
 
 const KNOWN: Record<string, { bin: string; args: string[] }> = { 'claude-code': { bin: 'claude', args: ['--version'] }, codex: { bin: 'codex', args: ['--version'] }, hermes: { bin: 'hermes', args: ['--version'] } };

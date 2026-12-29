@@ -10,7 +10,7 @@ import { runningDashboard } from './dashboard-lock.js';
 import { undoProviderRemote } from './remote-cmds.js';
 import { spawnAgent } from './spawn-agent.js';
 
-export const VERSION = '1.0.0-rc.11';
+export const VERSION = '1.0.0-rc.12';
 const REPO = 'satyamamarpandey/agentontrack';
 const win = process.platform === 'win32';
 const appDir = () => join(agentontrackHome(), 'app');

@@ -158,7 +158,7 @@ test('setup: a computer with no project allows a folder with the code, is linked
   await expect(dpage.getByTestId('phone-pending')).toContainText(fp, { timeout: 30_000 });
   const approve = dpage.locator('[data-testid^=trust-]').first();
   const did = ((await approve.getAttribute('data-testid')) ?? '').replace('trust-', '');
-  await dpage.locator(`select[name="level-${did}"]`).selectOption('control');
+  await dpage.locator(`input[name="level-${did}"][value="control"]`).check();
   await approve.click();
   await dialog.getByRole('button', { name: 'Confirm' }).click();
   await expect(dpage.getByTestId('phone-devices')).toContainText(fp.slice(0, 4), { timeout: 20_000 });

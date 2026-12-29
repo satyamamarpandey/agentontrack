@@ -63,7 +63,7 @@ function TasksPane({ state, reload }: { state: any; reload: () => void }) {
         <li key={t.id}><div className="row wrap"><b className="grow" style={{ minWidth: 100 }}>{t.title}</b><Badge value={t.evaluation.status} /></div>
           {state.activeTask?.id === t.id ? <span className="badge">active</span> : !t.closed ? <button className="btn small" onClick={() => ask({ title: `Activate ${t.title}`, path: '/api/tasks/activate', body: { id: t.id } })}>Activate…</button> : <span className="badge muted">closed</span>}
         </li>))}</ul>}
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); ask({ title: 'Create task', detail: command ? <p>This check will run on your machine: <code>{command}</code></p> : <p className="alert warn">With no check, this task can never be VERIFIED.</p>, path: '/api/tasks', body: { title, criteria: command ? [{ id: 'check', description: command, kind: 'command', command }] : [] } }); setTitle(''); setCommand(''); }}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); ask({ title: 'Create task', detail: command ? <p>This check will run on your machine: <code>{command}</code></p> : <p className="alert warn">With no check, this task can never be marked Checked.</p>, path: '/api/tasks', body: { title, criteria: command ? [{ id: 'check', description: command, kind: 'command', command }] : [] } }); setTitle(''); setCommand(''); }}>
         <h2>New task</h2>
         <label>Task<input value={title} onChange={(e) => setTitle(e.target.value)} required name="ws-task-title" /></label>
         <label>Acceptance check (command)<input className="mono" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npm test" name="ws-task-check" /></label>

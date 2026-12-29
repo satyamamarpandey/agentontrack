@@ -229,8 +229,8 @@ test.describe('default project for mobile sessions', () => {
   test('set, change availability, and clear, each behind the terminal proof; the path shown is the real folder', async ({ page }) => {
     await openSettings(page);
     await expect(card(page).getByRole('heading', { name: 'Default project for mobile sessions' })).toBeVisible();
-    await expect(card(page)).toContainText('never chooses a folder');
-    await expect(card(page)).toContainText('approved on this computer');
+    await expect(card(page)).toContainText('when you do not choose another one');
+    await expect(card(page)).toContainText('approved only on this computer');
     await page.getByTestId('dp-setup').click(); // this computer has no phone identity yet
     await expect(card(page).getByTestId('dp-current')).toContainText('No default project is set');
     await expect(page.getByTestId('dp-save')).toBeDisabled();

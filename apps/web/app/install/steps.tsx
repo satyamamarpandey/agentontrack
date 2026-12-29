@@ -1,44 +1,60 @@
 import { ReleaseNotice, Term } from '../content';
 import Link from '../link';
+import { StartPath } from '../start-path';
+import { InstallCommand } from './chooser';
 import { assetName, assetUrl, ISSUES, INSTALL_PS1, INSTALL_SH, NOTICE, PLATFORMS, PREVIEW_PUBLISHED, PREVIEW_VERSION, RELEASE_PUBLISHED, RELEASE_VERSION, RELEASES } from '../../lib/release';
 
 const v = RELEASE_PUBLISHED ? RELEASE_VERSION : '<version>';
 const Unpublished = () => <span className="btn small disabled" aria-disabled="true" data-testid="download-unavailable">Not published yet</span>;
 
+const NextSteps = () => (
+  <>
+    <h2>Then</h2>
+    <StartPath install={<>Paste the install command above.</>} />
+    <p className="muted small" id="agent-needed" data-testid="agent-required">You also need an AI agent such as Claude Code or Codex, installed and signed in. AgentOnTrack does not include an AI agent: it supervises the one you use.</p>
+  </>
+);
+
 /** The install instructions themselves. Shown to everyone when installs are public, and to approved testers while they are not. */
 export function InstallSteps() {
   return (
     <>
-      <ReleaseNotice />
-
-      <section id="agent-needed" aria-labelledby="agent-h" data-testid="agent-required">
-        <h2 id="agent-h">Before you install: you need an AI agent</h2>
-        <p>AgentOnTrack does not include an AI agent and does not sign you in to one. It supervises an agent you already use, on your own computer. Install and log in to a supported agent first (for example Claude Code or Codex), using that maker&rsquo;s own instructions, then run <code>agentontrack setup</code> after installing. Without a logged-in agent, AgentOnTrack starts but has nothing to supervise.</p>
-      </section>
-
       {PREVIEW_PUBLISHED ? (
         <section id="preview" aria-labelledby="preview-h" data-testid="preview-release">
-          <h2 id="preview-h">Install AgentOnTrack {PREVIEW_VERSION} (a pre-release, not the stable release)</h2>
-          <p>This is the build early-access testers use. It is a GitHub pre-release, so the plain installer further down does not install it; these commands name the version. <b>Downloading a ZIP or archive does not install anything.</b> Run the command for your system: it downloads the archive, checks it against the published checksum, puts the program in your user folder, adds it to your PATH and reports the version it installed. No administrator rights are needed.</p>
-          <h3 id="preview-windows">Windows (PowerShell)</h3>
-          <Term label="Install the preview on Windows PowerShell">{`$env:AOT_VERSION = '${PREVIEW_VERSION}'; irm https://pandeysatyam.com/agentontrack/install.ps1 | iex`}</Term>
-          <h3 id="preview-macos">macOS (Terminal)</h3>
-          <Term label="Install the preview on macOS">{`curl -fsSL https://pandeysatyam.com/agentontrack/install.sh | sh -s -- --version ${PREVIEW_VERSION}`}</Term>
-          <h3 id="preview-linux">Linux (terminal)</h3>
-          <Term label="Install the preview on Linux">{`curl -fsSL https://pandeysatyam.com/agentontrack/install.sh | sh -s -- --version ${PREVIEW_VERSION}`}</Term>
-          <p className="muted small">Then open a <b>new</b> terminal, so the PATH change applies, and check it: <code>agentontrack --version</code> should print {PREVIEW_VERSION}. Next, in your project folder: <code>agentontrack setup</code>. You can read the scripts first: <a href="https://pandeysatyam.com/agentontrack/install.ps1">install.ps1</a> and <a href="https://pandeysatyam.com/agentontrack/install.sh">install.sh</a> are plain text.</p>
-          <ul>
-            <li>Phone control is experimental. A member can link a computer from this website; it has not been tested with a physical phone, so do not rely on a phone to stop an agent.</li>
-            <li>Running several phases in a row, repeating a phase until its checks pass, and phone-started runs are refused for agents signed in with a subscription. They need your own API key in paid API mode and a time-limited grant you create with the terminal confirmation code.</li>
-            <li>Whether the providers' terms allow every way a tool like this can start Claude Code and Codex has not been confirmed by either provider. A single run you start yourself uses your own login on your own computer.</li>
-            <li>Not equal to Claude Code or Codex: there is no fork, reasoning-effort choice, mid-run steering or queueing, native audio, or subagent management. Voice dictation has not been verified with a real microphone.</li>
-            <li>Use the command above rather than a browser download: it checks the file's checksum, and it avoids the unknown-publisher warning a browser download can cause. The bundled Node.js program is signed by its maker on Windows and macOS. AgentOnTrack's own scripts are not code-signed.</li>
-            <li>Tested by the project itself only. <Link href="/terms">Terms</Link> apply: you use it at your own risk.</li>
-          </ul>
-          <p><a data-testid="preview-notes" href={`${RELEASES}/tag/v${PREVIEW_VERSION}`}>Release notes, checksums and downloads for {PREVIEW_VERSION}</a>. The stable release is unchanged and is the plain installer below.</p>
+          <h2 id="preview-h" className="sr-only">Install the test version</h2>
+          <InstallCommand commands={{
+            windows: `$env:AOT_VERSION = '${PREVIEW_VERSION}'; ${INSTALL_PS1}`,
+            macos: `${INSTALL_SH} -s -- --version ${PREVIEW_VERSION}`,
+            linux: `${INSTALL_SH} -s -- --version ${PREVIEW_VERSION}`,
+          }} />
+          <p className="muted small">This is test version {PREVIEW_VERSION} (a pre-release, not the stable release).</p>
+          <NextSteps />
+          <details className="fold">
+            <summary>About this test version</summary>
+            <p>The command downloads the program, checks it against the published checksum, puts it in your user folder and adds it to your PATH. No administrator rights are needed. <code>agentontrack --version</code> should print {PREVIEW_VERSION}. <b>Downloading a ZIP or archive does not install anything.</b></p>
+            <ul>
+              <li>Phone control is experimental. It has not been tested with a physical phone, so do not rely on a phone to stop an agent.</li>
+              <li>Running several phases in a row, repeating a phase until its checks pass, and phone-started runs are refused for agents signed in with a subscription. They need your own API key in paid API mode and a time-limited grant you create with the terminal confirmation code.</li>
+              <li>Whether the providers' terms allow every way a tool like this can start Claude Code and Codex has not been confirmed by either provider. A single run you start yourself uses your own login on your own computer.</li>
+              <li>Not equal to Claude Code or Codex: there is no fork, reasoning-effort choice, mid-run steering or queueing, native audio, or subagent management. Voice dictation has not been verified with a real microphone.</li>
+              <li>Use the command rather than a browser download: it checks the file&rsquo;s checksum, and it avoids the unknown-publisher warning. The bundled Node.js program is signed by its maker on Windows and macOS. AgentOnTrack&rsquo;s own scripts are not code-signed.</li>
+              <li>You can read the scripts first: <a href="https://pandeysatyam.com/agentontrack/install.ps1">install.ps1</a> and <a href="https://pandeysatyam.com/agentontrack/install.sh">install.sh</a> are plain text.</li>
+              <li>Tested by the project itself only. <Link href="/terms">Terms</Link> apply: you use it at your own risk.</li>
+            </ul>
+            <p><a data-testid="preview-notes" href={`${RELEASES}/tag/v${PREVIEW_VERSION}`}>Release notes, checksums and downloads for {PREVIEW_VERSION}</a>.</p>
+          </details>
         </section>
-      ) : null}
+      ) : (
+        <>
+          <InstallCommand commands={{ windows: INSTALL_PS1, macos: INSTALL_SH, linux: INSTALL_SH }} />
+          <ReleaseNotice />
+          <NextSteps />
+        </>
+      )}
 
+      <details className="fold" data-testid="stable-release">
+      <summary>{PREVIEW_PUBLISHED ? `Older stable version${RELEASE_PUBLISHED ? ` (${RELEASE_VERSION})` : ''}` : 'Commands for every system'}</summary>
+      {PREVIEW_PUBLISHED ? <><ReleaseNotice /><p>Older than the test version above, and without its newer features. Most testers do not need it.</p></> : null}
       <h2 id="linux-macos">Stable release: Linux and macOS</h2>
       <Term label="Install command for Linux and macOS">{INSTALL_SH}</Term>
       <p className="muted small">Needs <code>curl</code>, <code>tar</code>, and <code>sha256sum</code> or <code>shasum</code>. Glibc only: Alpine and other musl systems are not supported. Installs to <code>~/.agentontrack/app</code> and adds it to your PATH. To read the script first, save <code>install.sh</code>, read it, then run it with <code>sh</code>. Options: <code>--version</code>, <code>--from</code>, <code>--no-path</code>.</p>
@@ -47,6 +63,10 @@ export function InstallSteps() {
       <Term label="Install command for Windows PowerShell">{INSTALL_PS1}</Term>
       <p className="muted small">In PowerShell. Installs to <code>.agentontrack\app</code> in your user folder and adds it to your user PATH. Options go through the environment: <code>AOT_VERSION</code>, <code>AOT_FROM</code>, <code>AOT_NO_PATH=1</code>. Windows on Arm uses the x64 build through emulation, which has not been tested.</p>
 
+      </details>
+
+      <details className="fold" data-testid="more-details">
+      <summary>Downloads, upgrading and help</summary>
       <h2 id="download">Download a ZIP or archive manually (not an installer)</h2>
       <p className="alert" role="note" data-testid="manual-note"><b>These files are archives, not installers.</b> Opening one installs nothing and does not touch your PATH. Use them only if you cannot run the commands above: check the file against <code>SHA256SUMS</code>, then run the install script on it as shown below.</p>
       {PREVIEW_PUBLISHED ? (
@@ -124,6 +144,7 @@ agentontrack self uninstall --purge   # also deletes every project's record`}</T
       <p><b>"Refusing to start": the hook self-test failed.</b> Run <code>agentontrack doctor</code>, then <code>agentontrack setup</code> again. Codex also skips a new hook until you trust it with <code>/hooks</code>.</p>
       <p><b>"Refused: needs an interactive terminal".</b> Human commands will not run from an agent's tool call. Run them in your own terminal.</p>
       <p><b>This site's dashboard cannot reach your machine.</b> See <Link href="/docs#connect">connecting this website</Link>. The local address <code>agentontrack dashboard</code> prints does not depend on any browser rule about public pages.</p>
+      </details>
     </>
   );
 }

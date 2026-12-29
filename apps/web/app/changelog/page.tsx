@@ -1,4 +1,4 @@
-import { PREVIEW_PUBLISHED, PREVIEW_VERSION, RELEASE_VERSION } from '../../lib/release';
+import { HAS_START, PREVIEW_PUBLISHED, PREVIEW_VERSION, RELEASE_VERSION } from '../../lib/release';
 import { Article } from '../content';
 
 export const metadata = { title: 'Changelog' };
@@ -8,7 +8,17 @@ export default function Changelog() {
     <Article title="Changelog" intro="Changes that matter to users.">
       <p className="alert" role="note" data-testid="changelog-state">The stable download on this site is {RELEASE_VERSION}. Newer versions below are pre-releases and are not what the plain installer installs.</p>
       {PREVIEW_PUBLISHED ? <>
-        <h2>{PREVIEW_VERSION} (preview, published as a pre-release)</h2>
+        {HAS_START ? <>
+          <h2>{PREVIEW_VERSION} (preview, published as a pre-release)</h2>
+          <ul>
+            <li>A security fix for Windows, affecting 1.0.0-rc.11 and earlier: a program left in a project folder could be run in place of the real one, outside the gate. Upgrade.</li>
+            <li>The Windows install command failed in a normal PowerShell window in 1.0.0-rc.11 and earlier. It is fixed.</li>
+            <li>After installing, type <code>agentontrack start</code>. It asks for your projects folder the first time, then opens this website already connected to your computer.</li>
+            <li>Connecting a phone is simpler: a QR code, one code from your terminal, and a clear choice between looking only and controlling. Looking only is chosen for you.</li>
+            <li>Not tested: a physical phone, scanning the QR code, and macOS or Linux for the new command.</li>
+          </ul>
+        </> : null}
+        <h2>1.0.0-rc.11 (pre-release)</h2>
         <ul>
           <li>Speak a task and see it tidied up before anything is sent. Claude Code and Codex use your own allowance to tidy their prompts.</li>
           <li>Your phone can tell you when a usage limit resets. You can queue a task, and, if you turn it on, have it start once at the reset with nobody there. No provider has confirmed this is allowed on a subscription; the risk is yours.</li>

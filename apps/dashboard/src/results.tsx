@@ -53,15 +53,15 @@ export function Results({ tick }: { tick: number }) {
       {isDemo() ? <div className="alert warn" role="note">These are invented demo values. Nothing here can be exported from the demo.</div> : null}
 
       <section className="stats wide" aria-label="At a glance" data-testid="results-glance">
-        <Stat label="Tasks verified by your own checks" value={`${v.tasksVerified} of ${v.tasksTotal}`} kind="record" sub="VERIFIED means every check passes on the current code." />
-        <Stat label="Criteria currently passing" value={v.criteriaRate === null ? 'Unavailable' : `${Math.round(v.criteriaRate * 100)}%`} kind={v.criteriaRate === null ? 'unavailable' : 'record'} sub={v.criteriaRate === null ? 'No acceptance criteria yet.' : `${v.criteriaPassed} of ${v.criteriaTotal}`} />
+        <Stat label="Tasks verified by your own checks" value={`${v.tasksVerified} of ${v.tasksTotal}`} kind="record" sub="Checked means every check passes on the current code." />
+        <Stat label="Criteria currently passing" value={v.criteriaRate === null ? 'Unavailable' : `${Math.round(v.criteriaRate * 100)}%`} kind={v.criteriaRate === null ? 'unavailable' : 'record'} sub={v.criteriaRate === null ? 'No checks are set up yet.' : `${v.criteriaPassed} of ${v.criteriaTotal}`} />
         <Stat label="Verification runs that passed" value={v.runsRate === null ? 'Unavailable' : `${Math.round(v.runsRate * 100)}%`} kind={v.runsRate === null ? 'unavailable' : 'record'} sub={v.runsRate === null ? 'No verification has run.' : `${v.runsPassed} of ${v.runsTotal}`} />
         <Stat label="Unauthorized actions stopped" value={fmt(sf.deny + sf.requestApproval)} kind="record" sub={`${sf.detectedAfter} more caught afterwards. Missed: Unavailable, a miss leaves no record.`} />
       </section>
 
       <section className="card stack">
         <h2>Goals completed and verified</h2>
-        {verified.length === 0 ? <Empty>No task is verified yet. A task becomes VERIFIED when AgentOnTrack runs your checks on the current code and they pass.</Empty>
+        {verified.length === 0 ? <Empty>No task is verified yet. A task is marked Checked when AgentOnTrack runs your checks on the current code and they pass.</Empty>
           : <ul className="list" data-testid="verified-list">{verified.map((t: any) => <li key={t.id}><b>{t.title}</b> <Badge value="VERIFIED" /> <span className="muted small">{t.evaluation.progress.passed} of {t.evaluation.progress.total} checks, each with a receipt</span></li>)}</ul>}
         <p className="muted small">Goal: {s.goal ? `${s.goal.statement} (version ${s.goal.version}, ${s.goal.status})` : 'none set'}.</p>
       </section>

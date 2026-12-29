@@ -1,15 +1,19 @@
 import { Article, ReleaseNotice, Term } from '../content';
 import Link from '../link';
+import { StartPath } from '../start-path';
+import { HAS_START } from '../../lib/release';
 
 export const metadata = { title: 'Documentation' };
 
 export default function Docs() {
   return (
     <Article title="Documentation" intro="Get running, then look things up.">
+      <h2 id="get-started">Get started</h2>
+      <StartPath install={<>Copy the command on <Link href="/install">the install page</Link> and paste it into a terminal.</>} />
       <h2 id="install">Install</h2>
       <ReleaseNotice />
       <p>Commands for each system, manual download, checksums, upgrade, rollback and uninstall are on <Link href="/install">the install page</Link>. The dashboard demo on this site works with no install.</p>
-      <Term label="First run in a project">{`cd your-project
+      <Term label="First run in a project">{HAS_START ? 'agentontrack start' : `cd your-project
 agentontrack setup
 agentontrack doctor`}</Term>
       <h2 id="connect">Connect this website to your machine</h2>
@@ -20,6 +24,7 @@ agentontrack doctor`}</Term>
       <p><b>If your browser blocks it.</b> Your browser may ask to allow local network access, which this connection needs. If you deny it, allow it again in the browser's site settings, or use the local address <code>agentontrack dashboard</code> prints, such as <code>http://127.0.0.1:47631/</code>. That address always remains available, and needs no permission. Safari blocks a secure page from reaching a local address, so Safari users need that local address.</p>
       <h2 id="commands">Commands</h2>
       <div className="table-wrap" tabIndex={0}><table><tbody>
+        {HAS_START ? <tr><th scope="row"><code>agentontrack start</code></th><td>Pick a project folder and open the dashboard, already paired</td></tr> : null}
         <tr><th scope="row"><code>agentontrack setup</code></th><td>First run: connect agents, test hooks, set a goal</td></tr>
         <tr><th scope="row"><code>agentontrack doctor</code></th><td>See what is and is not enforced</td></tr>
         <tr><th scope="row"><code>agentontrack install claude-code [--sandbox]</code></th><td>Connect Claude Code. <code>--sandbox</code>: Linux and macOS only. Verified on macOS, not on Linux</td></tr>

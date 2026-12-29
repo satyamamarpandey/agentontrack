@@ -32,7 +32,9 @@ import * as z from 'zod/v4';
 const SESSION_TTL_MS = 8 * 3_600_000;
 const REMOTE_SESSION_TTL_MS = 2 * 3_600_000;
 /** Things a paired outside page may do without a terminal code: none of them grants or disables anything. */
-const REMOTE_FREE = new Set(['/api/challenge', '/api/unpair', '/api/feedback', '/api/files/revoke', '/api/plan/draft']);
+const REMOTE_FREE = new Set(['/api/challenge', '/api/unpair', '/api/feedback', '/api/files/revoke', '/api/plan/draft',
+  // Makes this computer's own phone identity and returns its public half. No phone or account gets anything until the link, which needs a code.
+  '/api/remote/prepare']);
 const MAX_TERMINAL_FAILURES = 5;
 const MAX_SHOWN_REQUEST = 4000;
 const CODE_TTL_MS = 5 * 60_000;
@@ -185,6 +187,31 @@ const claudeToolArgs = (policy: 'standard' | 'read-only'): string[] => policy ==
 const AgentId = z.string().refine(isStartable, 'AgentOnTrack has no way to start that agent');
 const RunInput = z.object({ runtime: AgentId, prompt: z.string().min(1).max(20_000).regex(/^[^-]/, 'A prompt cannot start with a hyphen').refine((s) => !s.includes('\0'), 'A prompt cannot contain a NUL character'), model: z.string().regex(/^\w[\w.:/-]{0,99}$/).default('haiku'), maxBudgetUsd: z.number().positive().max(5).default(0.5), /** Provider-independent time limit; the companion stops the run's process tree when it is reached. */ maxMinutes: z.number().int().min(1).max(240).default(30), resumeRunId: z.string().regex(/^run_[a-z0-9]{1,40}$/).optional(), attachments: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(5).default([]), /** Run inside this worktree instead of the project folder. */ worktreeId: z.string().regex(/^wt_[a-z0-9]{1,40}$/).optional(), /** Continue this AgentOnTrack session (it resumes the provider session behind it). */ sessionId: z.string().regex(/^ses_[a-f0-9]{8,32}$/).optional(), /** A title for a NEW session. */ title: z.string().trim().max(120).optional(), /** What the agent may do. A policy can only NARROW the default: it never widens it. */ policy: z.enum(['standard', 'read-only']).default('standard'), /** The person accepts that a credit-bearing model (for example Fable) may charge usage credits for THIS run. Never inferred, never remembered. */ acceptUsageCredits: z.boolean().default(false) });
 const HumanFields = { confirm: z.string(), passphrase: z.string().optional() };
+
+/** The page sends these values, so a line break in one must not start a new terminal line. */
+const oneLine = (s: string) => JSON.stringify(s).slice(1, -1);
+/** What each request does, in words for the person reading the terminal. Anything not listed is named by its address. */
+const REQUEST_WORDS: Record<string, (b: any) => string> = {
+  '/api/remote/link': (b) => `link this computer to the account whose id starts with ${oneLine(String(b.uid ?? '').slice(0, 6))} in the Firebase project ${oneLine(String(b.firebase?.projectId ?? ''))}, so a phone signed in to that account can ask to connect`,
+  '/api/remote/devices/trust': (b) => (b.level === 'control' ? 'let a phone look and control: see your projects, start and stop tasks, approve small file changes' : 'let a phone look only'),
+  '/api/remote/devices/level': (b) => (b.level === 'control' ? 'let a phone look and control: see your projects, start and stop tasks, approve small file changes' : 'change a phone to look only'),
+  '/api/remote/devices/revoke': () => 'remove a phone',
+  '/api/remote/unlink': () => 'unlink this computer and remove every phone',
+  '/api/remote/settings': () => 'change the phone settings',
+  '/api/settings/mobile-execution': (b) => (b.allow ? 'let phones start agents on this computer' : 'stop phones from starting agents'),
+  '/api/runs': () => 'start an agent',
+};
+/** These are about the computer, so no project is named. */
+const COMPUTER_WIDE = /^\/api\/(remote\/|settings\/mobile-execution$)/;
+/** Passwords and tokens are never shown or printed. The code stays tied to the real values. */
+const withoutSecrets = (v: unknown): unknown => (Array.isArray(v) ? v.map(withoutSecrets) : v && typeof v === 'object'
+  ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /(password|passphrase|secret|token|privatekey)$/i.test(k) ? '(hidden)' : withoutSecrets(x)])) : v);
+export function terminalRequestText(path: string, body: Record<string, unknown>, project: string | undefined, runs = ''): string {
+  const words = REQUEST_WORDS[path]?.(body) ?? `make this change (${path.replace('/api/', '')})`;
+  const where = COMPUTER_WIDE.test(path) ? '' : ` in project ${project ?? '(none)'}`;
+  const details = Object.entries(withoutSecrets(body) as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `\n  ${JSON.stringify(k).slice(1, -1)}: ${JSON.stringify(v)}`).join('');
+  return `${words}${where}${details || runs ? ':' : ''}${details}${runs}`;
+}
 
 /** Only github.com over https, as owner/repo with an optional .git. Anything else, such as a local path or another scheme, is refused. */
 export function parseGithubUrl(raw: string): string | null {
@@ -421,7 +448,8 @@ export async function startCompanion(opts: CompanionOptions = {}): Promise<Compa
   // A folder that overlaps a project is refused with the reason.
   const register = (root: string) => { try { return registerProject(root); } catch (err) { const o = projectOverlap(root); throw new HttpError(409, `${(err as Error).message}${o ? `. To take that project off the list (its files stay), run at this computer: agentontrack project remove ${o.project.id}` : ''}`); } };
   // At start the dashboard still comes up: the folder it was started in is just not added.
-  if (opts.root) { try { register(opts.root); } catch { /* overlaps a registered project */ } }
+  // Nor is a drive root, the home folder or a sign-in folder: with none suitable, the dashboard starts with no project.
+  if (opts.root && !unsuitableProjectRoot(opts.root)) { try { register(opts.root); } catch { /* overlaps a registered project */ } }
   const maxRuns = () => loadAccess().maxRuns;
 
   /** The hook command this companion writes when the person presses Connect. */
@@ -1299,7 +1327,8 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
     // A save is shown by path and content hash, so the code is bound to the exact text without needing to print all of it.
     if (typeof rest.content === 'string') rest.content = `[${Buffer.byteLength(rest.content, 'utf8')} bytes, sha256 ${hashText(rest.content)}]`;
     // The page controls key order and can pad a request, so what is shown is sorted, complete and bounded.
-    const sorted = JSON.stringify(Object.fromEntries(Object.entries(rest).sort(([a], [b]) => a.localeCompare(b))), null, 1);
+    const entries = Object.entries(rest).sort(([a], [b]) => a.localeCompare(b));
+    const sorted = JSON.stringify(Object.fromEntries(entries), null, 1);
     if (sorted.length > MAX_SHOWN_REQUEST) throw new HttpError(413, 'This request is too long to show in full in your terminal. Use the local address.');
     const project = loadRegistry().find((r) => r.id === projectId) ?? loadRegistry()[0];
     // The queue routes act on the task's own project with its stored prompt, whatever the address says, so that is what is shown and bound.
@@ -1315,7 +1344,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       const id = randomBytes(8).toString('hex');
       const value = randomBytes(3).toString('hex');
       challenges.set(id, { code: value, expires: Date.now() + 120_000, session: key, bodyKey });
-      const action = `${path.replace('/api/', '')} in project ${shownName ?? '(none)'}: ${sorted}${runs}`;
+      const action = terminalRequestText(path, rest, shownName, runs);
       opts.onTerminalChallenge(value, action);
       throw Object.assign(new HttpError(428, 'Enter the code shown in your terminal'), { extra: { challengeId: id, action } });
     }
@@ -1442,7 +1471,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       const ev = parseCodexLine(line);
       if (!ev) return;
       if (ev.kind === 'session') { sessionId = ev.sessionId; linkSession(p, run, ev.sessionId); }
-      else if (ev.kind === 'message') run.events.push(ev.text.slice(0, 400));
+      else if (ev.kind === 'message') run.events.push(ev.text.slice(0, 4000));
       else if (ev.kind === 'tool' && ev.phase === 'started') run.events.push(`[tool ${ev.tool}] ${ev.summary}`.slice(0, 400));
       else if (ev.kind === 'usage') usage = ev;
       else if (ev.kind === 'error') { failed = true; sawLimit(run, ev.message); run.events.push(`error: ${run.limitReached ? usageLimitMessage('codex') : ev.message}`.slice(0, 400)); }
@@ -1540,7 +1569,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       onReadOnlyApproval: async (r) => { const m = mapCodexTool('shell', { command: r.command }); return !m.effects.length && !m.opaque ? adjudicate(r) : 'decline'; },
       onEvent: (ev) => {
         if (ev.kind === 'session') { sessionId = ev.threadId; linkSession(p, run, ev.threadId); }
-        else if (ev.kind === 'message') run.events.push(ev.text.slice(0, 400));
+        else if (ev.kind === 'message') run.events.push(ev.text.slice(0, 4000));
         else if (ev.kind === 'tool') {
           if (ev.phase === 'started') run.events.push(`[tool ${ev.tool}] ${ev.summary}`.slice(0, 400));
           else if (ev.outcome && (ev.outcome.status !== 'completed' || (ev.outcome.exitCode ?? 0) !== 0)) { unresolvedFailure = ev.outcome.status === 'declined' ? null : { code: ev.outcome.exitCode ?? null }; /* a refusal is an answer, not an error to work around */ run.events.push(`[tool ${ev.tool} did not succeed: ${ev.outcome.status}${ev.outcome.exitCode !== undefined ? ', exit ' + ev.outcome.exitCode : ''}] ${(ev.outcome.output ?? '').replace(/\s+/g, ' ').trim()}`.slice(0, 400)); }
@@ -1693,7 +1722,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
           if (o.type === 'result') { result = o; linkSession(p, run, o.session_id); if (o.is_error === true && typeof o.result === 'string') { sawLimit(run, o.result); run.events.push(`error: ${agentFailureText('claude-code', o.result)}`); } }
           if (o.type === 'system' && o.subtype === 'init') { linkSession(p, run, o.session_id); inits.push({ agent: 'claude-code', model: typeof o.model === 'string' ? o.model : null, commands: Array.isArray(o.slash_commands) ? o.slash_commands.filter((c: unknown): c is string => typeof c === 'string').slice(0, 300) : [], at: Date.now() }); if (inits.length > 20) inits.shift(); }
           const content = o.message?.content;
-          const summary = o.type === 'assistant' && Array.isArray(content) ? content.map((c: any) => (c.type === 'text' ? c.text : c.type === 'tool_use' ? `[tool ${c.name}]` : '')).filter(Boolean).join(' ').slice(0, 400) : o.type === 'result' ? `result: ${o.subtype}` : '';
+          const summary = o.type === 'assistant' && Array.isArray(content) ? content.map((c: any) => (c.type === 'text' ? c.text : c.type === 'tool_use' ? `[tool ${c.name}]` : '')).filter(Boolean).join(' ').slice(0, 4000) : o.type === 'result' ? `result: ${o.subtype}` : '';
           if (summary) run.events.push(summary);
         } catch { /* a non-JSON line is not an event */ }
       }
@@ -2012,8 +2041,8 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       const file = remoteFileNow();
       if (!file) return json(res, 200, { exists: false });
       const fp = await fingerprintOf(file.identity.pub);
-      if (remote) return json(res, 200, { exists: true, linked: true, ...(await remote.status()), defaultProject: defaultProjectView(file.defaultProject ?? null) });
-      return json(res, 200, { exists: true, linked: !!file.link, running: false, online: false, lastError: file.link ? linkError || 'Starting, or not reachable yet' : '', degraded: null, computerId: file.computerId, name: file.name, fingerprint: fp, devices: remoteDevicesOf(file), pending: [], maxUsdPerRun: file.maxUsdPerRun, defaultProject: defaultProjectView(file.defaultProject ?? null) });
+      if (remote) return json(res, 200, { exists: true, linked: true, allowMobileExecution: loadSettings().allowMobileExecution === true, ...(await remote.status()), defaultProject: defaultProjectView(file.defaultProject ?? null) });
+      return json(res, 200, { exists: true, allowMobileExecution: loadSettings().allowMobileExecution === true, linked: !!file.link, running: false, online: false, lastError: file.link ? linkError || 'Starting, or not reachable yet' : '', degraded: null, computerId: file.computerId, name: file.name, fingerprint: fp, devices: remoteDevicesOf(file), pending: [], maxUsdPerRun: file.maxUsdPerRun, defaultProject: defaultProjectView(file.defaultProject ?? null) });
     }
     if (path === '/api/remote/prepare' && method === 'POST') {
       let file = remoteFileNow();
@@ -2087,7 +2116,7 @@ ${brief}`.slice(0, 19_900), model: o.reviewerModel, maxBudgetUsd: o.maxUsd }), {
       saveRemote(file);
       startRemoteIfLinked();
       dropPhone(b.did);
-      return json(res, 200, { exists: true, linked: !!file.link, running: false, devices: remoteDevicesOf(file), pending: [] });
+      return json(res, 200, { exists: true, allowMobileExecution: loadSettings().allowMobileExecution === true, linked: !!file.link, running: false, devices: remoteDevicesOf(file), pending: [] });
     }
     if (path === '/api/remote/unlink' && method === 'POST') {
       stopLinking();

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { watchProjects } from './project-watch';
 import { PROJECT_TABS, ProjectDetail, ProjectsHome, type ProjectRoute, type ProjectTab } from './projects';
 import { EventDrawer, TerminalPrompt, useHuman } from './human';
 import { AgentCatalog } from './agents';
@@ -10,7 +11,7 @@ import { PhoneAccessCard } from './remote';
 import { FolderAccessCard } from './access';
 import { PhoneButton } from './phone-pop';
 import { TelemetryCard } from './telemetry';
-import { Badge, Empty, Loading, Page, useLoad } from './ui';
+import { Badge, Empty, Loading, Page, useLoad, criteriaText } from './ui';
 import { Workspace } from './workspace';
 import { Home } from './home';
 import { SessionsPane } from './sessions';
@@ -73,7 +74,7 @@ function Overview({ tick, go }: { tick: number; go: (s: Screen) => void }) {
           {s.activeTask ? <>
             <p className="lead">{s.activeTask.title} <Badge value={s.activeTask.evaluation.status} /></p>
             <div className="progress" role="progressbar" aria-valuenow={s.activeTask.evaluation.progress.passed} aria-valuemax={s.activeTask.evaluation.progress.total} aria-label="Criteria passing"><i style={{ width: `${s.activeTask.evaluation.progress.total ? (100 * s.activeTask.evaluation.progress.passed) / s.activeTask.evaluation.progress.total : 0}%` }} /></div>
-            <p className="muted small">{s.activeTask.evaluation.progress.passed} of {s.activeTask.evaluation.progress.total} criteria have current passing evidence</p>
+            <p className="muted small">{criteriaText(s.activeTask.evaluation.progress)}</p>
           </> : <Empty>No active task. <button className="link" onClick={() => go('Goals')}>Create one</button></Empty>}
           {verifiedTask ? <p className="muted small">Last verified: {verifiedTask.title}</p> : null}
         </div>
@@ -123,7 +124,7 @@ function Goals({ tick }: { tick: number }) {
           <label>Prohibited effects<input value={prohibit} onChange={(e) => setProhibit(e.target.value)} name="prohibit" /></label>
           <button className="btn primary" type="submit">Review and approve</button>
         </form>
-        <form className="card stack" onSubmit={(e) => { e.preventDefault(); ask({ title: 'Create task', detail: command ? <p>This check will run on your machine: <code>{command}</code></p> : <p className="alert warn">With no check, this task can never be VERIFIED.</p>, path: '/api/tasks', body: { title, criteria: command ? [{ id: 'check', description: command, kind: 'command', command }] : [] } }); }}>
+        <form className="card stack" onSubmit={(e) => { e.preventDefault(); ask({ title: 'Create task', detail: command ? <p>This check will run on your machine: <code>{command}</code></p> : <p className="alert warn">With no check, this task can never be marked Checked.</p>, path: '/api/tasks', body: { title, criteria: command ? [{ id: 'check', description: command, kind: 'command', command }] : [] } }); }}>
           <h2>New task</h2>
           <label>Task<input value={title} onChange={(e) => setTitle(e.target.value)} required name="title" /></label>
           <label>Acceptance check (command)<input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npm test" name="command" className="mono" /></label>
@@ -161,11 +162,11 @@ function Goals({ tick }: { tick: number }) {
               <ul className="muted small plain">{t.evaluation.criteria.map((c: any) => <li key={c.id}><Badge value={c.state} /> {t.criteria.find((x: any) => x.id === c.id)?.description ?? c.id}</li>)}</ul>
               {t.evaluation.reasons.filter((r: string) => !r.startsWith('Criterion') && !r.startsWith('Weak check:')).map((r: string) => <p className="muted small" key={r}>{r}</p>)}
               {openWeakChecks(t).length ? <div className="alert warn stack" data-testid="weak-checks">
-                <p><b>Weak checks withhold VERIFIED.</b> They could pass without showing the work is done. Strengthen them, or accept them yourself.</p>
+                <p><b>Weak checks keep a task from being marked Checked.</b> They could pass without showing the work is done. Strengthen them, or accept them yourself.</p>
                 <ul className="small">{openWeakChecks(t).map((w: string) => <li key={w}>{w}</li>)}</ul>
                 <div className="row wrap">
                   <label className="grow">Why they are acceptable (optional)<input value={weakNotes[t.id] ?? ''} maxLength={500} onChange={(e) => setWeakNotes({ ...weakNotes, [t.id]: e.target.value })} name="weak-note" /></label>
-                  <button className="btn small end-self" onClick={() => ask({ title: `Accept weak checks on ${t.title}`, detail: <p className="alert warn">VERIFIED may then rest on checks that prove little. Your decision goes in the record.</p>, path: '/api/verification/accept-weak', body: { taskId: t.id, note: weakNotes[t.id] ?? '' } })}>Accept weak checks</button>
+                  <button className="btn small end-self" onClick={() => ask({ title: `Accept weak checks on ${t.title}`, detail: <p className="alert warn">Checked may then rest on checks that prove little. Your decision goes in the record.</p>, path: '/api/verification/accept-weak', body: { taskId: t.id, note: weakNotes[t.id] ?? '' } })}>Accept weak checks</button>
                 </div>
               </div> : null}
             </li>
@@ -518,6 +519,7 @@ export function App() {
     }).catch((e) => { if (e.status === 401) setPaired(false); });
   }, [bump]);
   useEffect(() => { if (paired) loadProjects(); }, [paired, loadProjects]);
+  useEffect(() => (paired && projects && !isDemo() ? watchProjects(() => get('/api/projects'), projects, loadProjects) : undefined), [paired, projects, loadProjects]);
   // Anything a button does that fails shows here, so no click ends in silence.
   const [notice, setNotice] = useState('');
   const [pairNotice, setPairNotice] = useState('');

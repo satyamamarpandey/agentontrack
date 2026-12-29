@@ -266,6 +266,33 @@ test('the install page covers every step, and the scripts are served as publishe
   }
 });
 
+test('the install page leads with one command, a system choice and a Copy button, then four steps', async ({ page }) => {
+  test.skip(GATED, 'Installs are gated for early access; a tester sees the same component.');
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => { (window as unknown as { copied: string }).copied = t; } } }));
+  await page.goto(`${SITE}/install/`);
+  const box = page.getByTestId('install-command');
+  for (const [name, os, text] of [['Windows', 'windows', 'install.ps1'], ['macOS', 'macos', 'install.sh'], ['Linux', 'linux', 'install.sh']] as const) {
+    await box.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByTestId(`command-${os}`)).toBeVisible();
+    await expect(box.locator('pre:visible')).toHaveCount(1);
+    await page.getByTestId('copy-command').click();
+    await expect(box.getByRole('status')).toHaveText('Copied');
+    const copied = await page.evaluate(() => (window as unknown as { copied: string }).copied);
+    expect(copied).toBe(await page.getByTestId(`command-${os}`).textContent());
+    expect(copied).toContain(text);
+  }
+  const steps = page.getByTestId('start-path').first();
+  await expect(steps.locator('li')).toHaveCount(4);
+  await expect(steps).toContainText('Open phone settings');
+  await expect(steps).toContainText('Link this computer to my account');
+  await expect(page.getByTestId('start-help').first()).toContainText('Safari');
+  await expect(steps).toContainText('Look only');
+  const version = process.env.NEXT_PUBLIC_PREVIEW_PUBLISHED === '1' ? process.env.NEXT_PUBLIC_PREVIEW_VERSION ?? '' : '';
+  const rc = Number(/^1\.0\.0-rc\.(\d+)$/.exec(version)?.[1] ?? 0);
+  if (rc >= 12) await expect(steps).toContainText('agentontrack start');
+  else if (rc) await expect(page.locator('main')).not.toContainText('agentontrack start');
+});
+
 test('security states each runtime\'s failure mode and the limits', async ({ page }) => {
   await page.goto(`${SITE}/security/`);
   const fail = page.getByTestId('failure-table');
@@ -354,7 +381,8 @@ for (const theme of ['dark', 'light']) {
       await page.goto(`${SITE}${p}`);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       // Axe reads colours as painted: a button still fading to its colour on a slow runner reads as low contrast (seen once on the configured Pages build, /account/, light).
-      await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.timeline instanceof DocumentTimeline && Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity)).map((a) => a.finished.catch(() => undefined))));
+      // Bounded: a transition inside a closed <details> (the folded older version on /install/) is never painted and never finishes.
+      await page.evaluate(() => Promise.race([new Promise((ok) => setTimeout(ok, 3000)), Promise.all(document.getAnimations().filter((a) => a.timeline instanceof DocumentTimeline && Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity)).map((a) => a.finished.catch(() => undefined)))]));
       const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
       const bad = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
       expect(bad.map((v) => `${p}: ${v.id}: ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(' | ')}`)).toEqual([]);
@@ -387,13 +415,15 @@ test('a preview release is shown on its own, never as the stable download, and t
       await expect(page.getByTestId('preview-notes')).toHaveAttribute('href', `https://github.com/satyamamarpandey/agentontrack/releases/tag/v${version}`);
       // Install and manual download are separate things: a command per system comes first, a ZIP is labelled an archive and not an installer, and an agent is required.
       await expect(page.getByTestId('agent-required')).toContainText('does not include an AI agent');
-      await expect(sec.getByText('Downloading a ZIP or archive does not install anything')).toBeVisible();
-      for (const os of ['Windows (PowerShell)', 'macOS (Terminal)', 'Linux (terminal)']) await expect(sec.getByRole('heading', { name: os })).toBeVisible();
+      await expect(sec).toContainText('Downloading a ZIP or archive does not install anything');
       await expect(page.getByTestId('manual-note')).toContainText('archives, not installers');
       const pre = await page.getByTestId('download-preview').evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''));
       expect(pre.length).toBe(6);
       for (const h of pre) expect(h, h).toContain(`/releases/download/v${version}/`);
       expect(pre.some((h) => h.endsWith(`agentontrack-${version}-windows-x64.zip`))).toBe(true);
+      // The older stable version is labelled and folded away.
+      await expect(page.getByTestId('stable-release')).not.toHaveAttribute('open');
+      await expect(page.getByTestId('stable-release').locator('summary')).toContainText('Older stable version');
       expect(await page.locator('#preview').evaluate((el) => el.compareDocumentPosition(document.querySelector('#download')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
       // The stable table and the plain installer text are not changed by a preview.
       const hrefs = await page.getByTestId('download').evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''));

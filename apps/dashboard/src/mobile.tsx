@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { accountPage, accountsEnabled, mobileBackend } from './accounts';
+import { plainLine, statusLabel } from './ui';
 import { Icon } from './icons';
 import { ago, Freshness, Shell, useAction, useOnline, usePresence } from './mobile-shared';
 import { ComputerTabs, FoldersScreen, GoalForm, RunningScreen, type FolderAt } from './mobile-folders';
@@ -141,7 +142,7 @@ function ComputerCard({ be, c, go }: { be: Backend; c: ComputerRow; go: (r: { ci
         </div>
       ) : null}
       {status === 'pending' ? <div className="stack" data-testid="m-waiting"><p><b>Waiting for you at your computer.</b> It will show this phone&apos;s fingerprint. Approve it only if it is:</p><code className="m-code" data-testid="m-phone-fp">{mine}</code></div> : null}
-      {a.msg ? <p role={a.ok ? 'status' : 'alert'} className={a.ok ? 'm-note' : 'alert bad'}>{a.msg}</p> : null}
+      {a.msg && (!a.ok || status === 'none') ? <p role={a.ok ? 'status' : 'alert'} className={a.ok ? 'm-note' : 'alert bad'}>{a.msg}</p> : null}
     </section>
   );
 }
@@ -166,7 +167,7 @@ function ProjectsScreen({ be, cid, go }: { be: Backend; cid: string; go: (r: { c
         <button key={p.id} className="m-card m-row" onClick={() => go({ cid, project: p.id, tab: 'progress' })} data-testid={`m-project-${p.id}`}>
           <span className="grow"><b>{p.name}</b><br /><span className="muted small">{p.goal ?? 'No goal set'}</span></span>
           {p.pendingApprovals ? <span className="badge warn">{p.pendingApprovals} waiting</span> : null}
-          {p.activeTask ? <span className="badge">{String(p.activeTask.status).replace(/_/g, ' ').toLowerCase()}</span> : null}
+          {p.activeTask ? <span className="badge">{statusLabel(String(p.activeTask.status))}</span> : null}
         </button>
       ))}
       <NotifyCard be={be} cid={cid} online={online} />
@@ -185,6 +186,11 @@ const NEW_ERRORS: Record<string, string> = {
   'in-doubt': 'An earlier attempt may have started a session on the computer. Check the Activity tab before trying again. Nothing new was started.',
   unavailable: 'The computer cannot start sessions from a phone (it may need updating).',
 };
+
+/** Said to a phone that was approved to look, where it would otherwise try to start something. */
+export const LookOnlyNote = () => (
+  <p className="alert warn" role="note" data-testid="m-look-only">This phone can only look, so it cannot start tasks. To change that: on your computer, open Settings, Phone access, and press &ldquo;Let it control&rdquo; next to this phone. Then reopen this page.</p>
+);
 
 /** A screen of its own, or, with `fixed`, the form for the one folder that was just opened. */
 function NewSessionScreen({ be, cid, go, fixed }: { be: Backend; cid: string; go: (r: { cid?: string; project?: string; tab?: Tab }) => void; fixed?: { id: string; name: string } }) {
@@ -232,7 +238,8 @@ function NewSessionScreen({ be, cid, go, fixed }: { be: Backend; cid: string; go
   }, [be, cid, go]);
   const askedOnce = useRef(false);
   useEffect(() => { if (unsure && !askedOnce.current && online && !started) { askedOnce.current = true; void reconcile(); } }, [unsure, online, started, reconcile]);
-  const ready = online && phoneOnline && !act.busy && !!picked && !!chosen && !!modelChoice && prompt.trim().length > 0 && prompt.length <= 4000;
+  const viewOnly = choices.level === 'view';
+  const ready = !viewOnly && online && phoneOnline && !act.busy && !!picked && !!chosen && !!modelChoice && prompt.trim().length > 0 && prompt.length <= 4000;
   /** False means the words stay under review, to be sent again or changed. */
   const start = async (text: string): Promise<boolean> => {
     if (!online || !phoneOnline) return false;
@@ -276,6 +283,7 @@ function NewSessionScreen({ be, cid, go, fixed }: { be: Backend; cid: string; go
       ) : (
         <section className="m-card stack">
           <h2>Start a new coding session</h2>
+          {viewOnly ? <LookOnlyNote /> : null}
           <p className="m-note">This starts a fresh session on your computer. It runs there, in {fixed ? <b>{fixed.name}</b> : 'the project you pick'}, with the same approvals and limits as always.</p>
           {fixed ? null : !list ? <p className="m-note" role="status">Waiting for the computer&apos;s list of projects…</p> : items.length === 0 ? <p className="m-note" role="alert">No project is available on this computer.</p> : (
             <label>Project
@@ -402,19 +410,20 @@ function useChoices(be: Backend, cid: string, project: string, online: boolean) 
   const [agents, setAgents] = useState<AgentRow[] | null>(null);
   const [models, setModels] = useState<ModelRow[] | null>(null);
   const [err, setErr] = useState('');
+  const [level, setLevel] = useState<'view' | 'control' | null>(null);
   const [gen, setGen] = useState(0);
   const reload = useCallback(() => setGen((g) => g + 1), []);
   useEffect(() => {
     if (!online) return;
     let live = true;
-    void be.call<{ agents: AgentRow[] }>(cid, 'agents.list', { project }).then((r) => live && setAgents(r.agents)).catch((e) => live && setErr(e.message));
+    void be.call<{ agents: AgentRow[]; level?: 'view' | 'control' }>(cid, 'agents.list', { project }).then((r) => { if (live) { setAgents(r.agents); setLevel(r.level ?? null); } }).catch((e) => live && setErr(e.message));
     void be.call<{ models: ModelRow[] }>(cid, 'models.list', {}).then((r) => live && setModels(r.models)).catch(() => undefined);
     return () => { live = false; };
   }, [be, cid, project, online, gen]);
-  return { agents, models, err, reload };
+  return { agents, models, level, err, reload };
 }
 
-export function Progress({ s, can, call, send, choices, refine }: { s: any; can: boolean; call: Call; send: (o: { agent: string; model: string; prompt: string }) => Promise<boolean>; choices: Pick<ReturnType<typeof useChoices>, 'agents' | 'models' | 'err'>; refine: RefineCall }) {
+export function Progress({ s, can, call, send, choices, refine }: { s: any; can: boolean; call: Call; send: (o: { agent: string; model: string; prompt: string }) => Promise<boolean>; choices: Pick<ReturnType<typeof useChoices>, 'agents' | 'models' | 'err'> & { level?: 'view' | 'control' | null }; refine: RefineCall }) {
   const [extra, setExtra] = useState('');
   const [prompt, setPrompt] = useState('');
   const [agent, setAgent] = useState('');
@@ -520,11 +529,12 @@ export function Progress({ s, can, call, send, choices, refine }: { s: any; can:
         </div>
         {chosenRow?.connectsOnStart ? <p className="m-note">{chosenRow.name} will be connected in this folder when you send.</p> : null}
         {chosenRow?.notice ? <p className="alert warn" role="note">{chosenRow.notice}</p> : null}
+        {choices.level === 'view' ? <LookOnlyNote /> : null}
         {agents && startable.length === 0 ? <p className="m-note" data-testid="m-no-agent">No agent can be started from AgentOnTrack on this project yet. {agents.find((a) => a.reason)?.reason ?? ''}</p> : null}
         {agents === null && !err ? <p className="m-note" role="status">Asking your computer which agents it can start…</p> : null}
         {err ? <p className="m-note">Could not load the agent list: {err}. Sending still works if the computer is reachable.</p> : null}
         <p className="m-note">Models are those this computer reported or used. Whether your plan allows one is only known after a run uses it.</p>
-        <button className="btn primary m-btn" disabled={!can || own.pending || !prompt.trim() || !chosen || !modelChoice} onClick={() => void own.submit('send')} data-testid="m-send">Send</button>
+        <button className="btn primary m-btn" disabled={!can || choices.level === 'view' || own.pending || !prompt.trim() || !chosen || !modelChoice} onClick={() => void own.submit('send')} data-testid="m-send">Send</button>
         {limitFor(s, chosen) && !chosenRow?.connectsOnStart ? <QueueOffer snapshot={s} runtime={chosen} auto={auto} setAuto={setAuto} disabled={!can || own.pending || !prompt.trim()} onQueue={() => void own.submit('queue')} /> : null}
       </section>
     </>
@@ -538,7 +548,7 @@ export function Activity({ s, can, call }: { s: any; can: boolean; call: Call })
     <>{[...runs].reverse().map((r) => (
       <section key={r.id} className="m-card stack" data-testid="m-run" data-status={r.status}>
         <div className="row wrap"><b className="mono grow">{r.id}</b><span className="badge">{r.status}</span>{r.status === 'running' ? <button className="btn m-btn" disabled={!can} onClick={() => void call('run.stop', { runId: r.id }, 'Stopped.')} data-testid="m-stop-run">Stop</button> : null}</div>
-        <pre className="code small" tabIndex={0}>{(r.tail ?? []).join('\n') || 'No output yet.'}</pre>
+        <pre className="code small" tabIndex={0}>{(r.tail ?? []).map(plainLine).join('\n') || 'No output yet.'}</pre>
       </section>))}</>
   );
 }

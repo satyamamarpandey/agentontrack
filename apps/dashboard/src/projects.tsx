@@ -4,7 +4,7 @@ import { get, isDemo, post, setProject } from './api';
 import { ChartFrame, fmt, fmtMs, Provenance, StackedBars, Stat, type DataKind } from './charts';
 import { buildSummary, buildTimeline, energyKwh, fmtEstimate, loadBaseline, loadFactors, meanSecondsPerTask, meanTokensPerTask, parseBaseline, parseMeasure, pct, saveBaseline, saveFactors, savingText, secondsSaved, tokensSaved, totalTokens, verification, waterLiters, type Baseline, type EnvFactors, type Measured, type TimelineEntry, type TimelineItem } from './metrics';
 import { Modal } from './human';
-import { Badge, Empty, Loading, Page, useLoad } from './ui';
+import { Badge, Empty, Loading, Page, useLoad, criteriaText } from './ui';
 
 export const PROJECT_TABS = ['overview', 'workflow', 'usage', 'verification', 'environment'] as const;
 export type ProjectTab = (typeof PROJECT_TABS)[number];
@@ -241,14 +241,14 @@ function OverviewTab({ a, s, projectId, onTab, go }: { a: any; s: any; projectId
           <h2 className="eyebrow">Active task</h2>
           {s.activeTask ? <>
             <p className="lead">{s.activeTask.title} <Badge value={s.activeTask.evaluation.status} /></p>
-            <p className="muted small">{s.activeTask.evaluation.progress.passed} of {s.activeTask.evaluation.progress.total} criteria have current passing evidence</p>
+            <p className="muted small">{criteriaText(s.activeTask.evaluation.progress)}</p>
           </> : <Empty>No active task. <button className="link" onClick={() => go('Goals')}>Create one</button></Empty>}
         </div>
       </section>
       <section className="stats wide" aria-label="At a glance">
         <Measure label="Tokens saved" testid="glance-tokens-saved" value={savedValue(tok, 'tokens')} why={tok.why}>{tok.value === null ? null : <span className="muted small">{BASELINE_LABEL}</span>}</Measure>
         <Measure label="Time saved" testid="glance-time-saved" value={savedValue(sec, 'seconds')} why={sec.why}>{sec.value === null ? null : <span className="muted small">{BASELINE_LABEL}</span>}</Measure>
-        <Measure label="Verification: criteria passing" testid="glance-verification" value={pct(v.criteriaRate)} why="This project has no acceptance criteria yet." kind="record">{v.criteriaRate === null ? null : <span className="muted small">{v.criteriaPassed} of {v.criteriaTotal}, from your own checks</span>}</Measure>
+        <Measure label="Verification: criteria passing" testid="glance-verification" value={pct(v.criteriaRate)} why="No checks are set up for this project yet." kind="record">{v.criteriaRate === null ? null : <span className="muted small">{v.criteriaPassed} of {v.criteriaTotal}, from your own checks</span>}</Measure>
         <WaterSaved a={a} baseline={baseline} factors={loadFactors()} testid="glance-water-saved" />
       </section>
       <p className="row wrap small"><button className="link" onClick={() => onTab('workflow')}>See the workflow →</button><button className="link" onClick={() => go('Evidence')}>Evidence</button><button className="link" onClick={() => go('Safety')}>Safety</button><button className="link" onClick={() => go('Goals')}>Goals and tasks</button></p>
@@ -352,7 +352,7 @@ function VerificationTab({ s, open }: { s: any; open: (seq: number) => void }) {
     <>
       <p className="alert warn" role="note" data-testid="verification-scope">Verification means your own checks, run by AgentOnTrack on the current code. It says nothing about the code beyond what those checks test.</p>
       <section className="stats wide">
-        <Measure label="Criteria with current passing evidence" testid="verify-criteria" value={pct(v.criteriaRate)} why="This project has no acceptance criteria yet." kind="record">{v.criteriaRate === null ? null : <span className="muted small">{v.criteriaPassed} of {v.criteriaTotal}</span>}</Measure>
+        <Measure label="Criteria with current passing evidence" testid="verify-criteria" value={pct(v.criteriaRate)} why="No checks are set up for this project yet." kind="record">{v.criteriaRate === null ? null : <span className="muted small">{v.criteriaPassed} of {v.criteriaTotal}</span>}</Measure>
         <Measure label="Verification runs that passed" testid="verify-runs" value={pct(v.runsRate)} why="No verification has run yet." kind="record">{v.runsRate === null ? null : <span className="muted small">{v.runsPassed} of {v.runsTotal}{v.runsTotal >= 200 ? ', latest 200' : ''}</span>}</Measure>
         <Stat label="Open unauthorized effects" value={v.openEffects} sub="Network and process effects of opaque programs cannot be observed." kind="record" />
         <Stat label="Tasks verified" value={`${v.tasksVerified} / ${v.tasksTotal}`} kind="record" />

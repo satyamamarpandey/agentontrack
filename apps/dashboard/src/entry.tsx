@@ -3,6 +3,7 @@ import { accountPage, accountsEnabled, checkAccess, connectGated, earlyAccessPag
 import { currentPort, enterDemo, localAddress, onPublicSite, pair, probeCompanion, setPort, type Probe } from './api';
 import { Icon, Logo } from './icons';
 import { CopyCommand as Copy } from './copy-command';
+import { hasPairCode, spendPairCode } from './pair-link';
 
 const SITE = import.meta.env.BASE_URL.replace(/dashboard\/$/, '');
 const START = 'agentontrack dashboard --allow-public-site';
@@ -34,6 +35,8 @@ function Welcome({ onLocal, onDemo }: { onLocal: () => void; onDemo: () => void 
     if (gate !== 'checking') return;
     checkAccess().then((a) => { setEmail(a.email); setGate(a.admin || a.member === 'active' ? 'open' : a.member === 'revoked' ? 'revoked' : a.signedIn ? 'not-approved' : 'signed-out'); }).catch(() => setGate('signed-out'));
   }, [gate]);
+  // Opened from a pairing link: an approved person goes straight on. The same gate applies.
+  useEffect(() => { if (gate === 'open' && hasPairCode()) onLocal(); }, [gate, onLocal]);
   const go = () => { location.href = `${signInPage()}?next=dashboard`; };
   return (
     <Frame>
@@ -85,6 +88,7 @@ function Connect({ onPaired, notice, onBack }: { onPaired: () => void; notice?: 
   const [asked, setAsked] = useState(false); // nothing talks to this computer until the person presses the button
   const lookSeq = useRef(0);
   const pub = onPublicSite();
+  const [linked, setLinked] = useState(hasPairCode);
 
   const look = useCallback(async () => {
     if (!pub) return;
@@ -102,18 +106,34 @@ function Connect({ onPaired, notice, onBack }: { onPaired: () => void; notice?: 
   };
   const found = !pub || probe?.state === 'found';
 
+  // A pairing link: once this computer answers, pair without typing. The code is used once; if it no longer works, the normal box is there.
+  useEffect(() => {
+    if (!found || !linked) return;
+    const c = spendPairCode();
+    if (!c) return;
+    setBusy(true); setError('');
+    void pair(c).then(onPaired).catch(() => { setLinked(false); setError('That link no longer works. Type the pairing code instead. Press Enter in your terminal for a new one.'); }).finally(() => setBusy(false));
+  }, [found, linked]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <Frame wide>
       {onBack ? <button className="link back" onClick={onBack}>Back</button> : null}
       <h1>Connect this computer</h1>
-      <p className="muted">AgentOnTrack runs a small helper on your computer. It reads your projects and starts your agents, and this page only talks to it. Connecting needs a one-time code that appears in your own terminal, so no website can connect on its own.</p>
+      <p className="muted">AgentOnTrack runs a small helper on your computer. It reads your projects and starts your agents, and this page only talks to it. Connecting needs a one-time code from your own terminal, so no website can connect on its own.</p>
       {notice && !error ? <div className="alert warn" role="status" data-testid="pair-notice">{notice}</div> : null}
 
-      {pub && !asked ? (
+      {pub && !asked && linked ? (
+        <div className="stack" data-testid="pair-link">
+          <p>Click below. If your browser asks to reach your local network, choose <b>Allow</b>. There is nothing to type.</p>
+          <button className="btn primary big" type="button" onClick={() => void look()} data-testid="retry">Connect this computer</button>
+        </div>
+      ) : null}
+
+      {pub && !asked && !linked ? (
         <div className="stack" data-testid="probe-intro">
           <p><b>Step 1.</b> Open a terminal on this computer and start AgentOnTrack:</p>
           <Copy text={START} />
-          <p><b>Step 2.</b> Click below. We will look for the app running on this computer.</p>
+          <p><b>Step 2.</b> Click below. We will look for the app running on this computer. Then type the code shown in your terminal.</p>
           <button className="btn primary big" type="button" onClick={() => void look()} data-testid="retry">Check for AgentOnTrack</button>
           <details className="small"><summary>Why might my browser ask for permission?</summary>
             <p>Chrome and Edge may ask for local network access. <b>Allow</b> lets this page reach the app on your computer. <b>Block</b> leaves your account and website working, but prevents this connection. Nothing starts until you click the check button. Safari may require opening the local app directly instead.</p>
@@ -141,9 +161,10 @@ function Connect({ onPaired, notice, onBack }: { onPaired: () => void; notice?: 
         </ol>
       ) : null}
 
-      {found ? (
+      {found && linked ? <p role="status">Connecting…</p> : null}
+      {found && !linked ? (
         <form onSubmit={submit} className="stack" data-testid="pair-form">
-          <ol className="steps big"><li>Your terminal now shows a pairing code. If it does not, press Enter there for a new one.</li><li>Type the code here. It works once and expires after 5 minutes.</li></ol>
+          <p>Type the pairing code from the terminal where AgentOnTrack is running. A code works once, for 5 minutes. For a new one, press Enter in that terminal.</p>
           {error ? <div className="alert bad" role="alert">{error}</div> : null}
           <label>Pairing code<input value={code} onChange={(e) => setCode(e.target.value)} autoFocus autoComplete="off" spellCheck={false} name="code" /></label>
           <button className="btn primary big" type="submit" disabled={busy}>Pair</button>

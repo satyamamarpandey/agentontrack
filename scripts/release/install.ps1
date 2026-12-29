@@ -10,9 +10,11 @@ $from = $env:AOT_FROM
 
 function Fail($message) { throw "AgentOnTrack install failed: $message" }
 
-$arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
-if ($arch -eq 'Arm64') { Write-Host 'Windows on Arm: using the x64 build, through Windows emulation. This combination has not been tested.' }
-elseif ($arch -ne 'X64') { Fail "no build for $arch. Supported: x64." }
+# Not RuntimeInformation: in an interactive Windows PowerShell 5.1, PSReadLine has a type of the same name with no OSArchitecture.
+# ARCHITEW6432 is set only for a 32-bit process on a 64-bit system, and then names the system.
+$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+if ($arch -eq 'ARM64') { Write-Host 'Windows on Arm: using the x64 build, through Windows emulation. This combination has not been tested.' }
+elseif ($arch -ne 'AMD64') { Fail "no build for $arch. Supported: x64." }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("aot-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -68,12 +70,14 @@ try {
     if (-not (($userPath -split ';') -contains $bin)) { $key.SetValue('Path', ((@($userPath, $bin) | Where-Object { $_ }) -join ';'), 'ExpandString') }
     $key.Close()
     [Environment]::SetEnvironmentVariable('AOT_PATH_REFRESH', $null, 'User')
+    # This window too, so the next command works without opening a new one.
+    if (-not (($env:Path -split ';') -contains $bin)) { $env:Path = "$env:Path;$bin" }
   }
   & (Join-Path $bin 'agentontrack.cmd') --version | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail 'installed, but the program did not start.' }
   Write-Host "AgentOnTrack $ver is installed in $app"
-  if ($env:AOT_NO_PATH -ne '1') { Write-Host 'Open a new terminal, so the PATH change applies.' } else { Write-Host "Add this to your PATH: $bin" }
-  Write-Host 'Then, in a project folder: agentontrack setup'
+  if ($env:AOT_NO_PATH -ne '1') { Write-Host 'Next, type: agentontrack start' }
+  else { Write-Host "Next, type: & '$($bin -replace "'", "''")\agentontrack.cmd' start" }
 }
 finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

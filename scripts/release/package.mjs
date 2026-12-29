@@ -3,9 +3,9 @@
 // Usage: node scripts/release/package.mjs [--targets linux-x64,windows-x64] [--out dist-release]
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { build } from 'esbuild';
 
 const arg = (name, dflt) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : dflt; };
@@ -58,6 +58,41 @@ for (const [name, dir] of [...seen].sort()) {
   const file = readdirSync(dir).find((f) => /^(licen[cs]e|copying|notice)/i.test(f));
   notices.push(`\n=== ${name} ${pkg.version} (${pkg.license ?? 'licence not stated'}) ===\n${file ? readFileSync(join(dir, file), 'utf8') : 'No licence file in the package.'}\n`);
 }
+// The dashboard is built by Vite, so the bundle above does not see its packages. List its runtime dependencies and theirs. Some of these
+// may not end up in the built files; listing one too many is the safer mistake.
+const listed = new Set([...seen.values()].map((dir) => realpathSync(dir)));
+const found = new Map();
+const walk = (from) => {
+  const pkg = JSON.parse(readFileSync(join(from, 'package.json'), 'utf8'));
+  for (const name of Object.keys(pkg.dependencies ?? {})) {
+    let up = from;
+    while (!existsSync(join(up, 'node_modules', name, 'package.json')) && dirname(up) !== up) up = dirname(up);
+    const at = join(up, 'node_modules', name);
+    if (!existsSync(join(at, 'package.json'))) throw new Error(`Cannot find ${name}, needed by ${pkg.name}, for the licence notices`);
+    const dir = realpathSync(at);
+    if (found.has(dir)) continue;
+    found.set(dir, name);
+    walk(dir);
+  }
+};
+walk(resolve('apps/dashboard'));
+notices.push('\nBelow are the packages the dashboard depends on. Some of them may not be part of the built files.\n');
+// qrcode-generator ships no licence file. The copyright line is from the header of its own source.
+const MIT = `Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
+const SUPPLIED = { 'qrcode-generator': `Copyright (c) 2009 Kazuhiko Arase\n\n${MIT}` };
+const APACHE = 'No licence file in the package. The Apache 2.0 text is in the LICENSE file beside this one.';
+for (const [dir, name] of [...found].sort((a, b) => a[1].localeCompare(b[1]))) {
+  if (listed.has(dir) || name.startsWith('@agentontrack/')) continue;
+  const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+  const file = readdirSync(dir).find((f) => /^(licen[cs]e|copying|notice)/i.test(f));
+  const text = file ? readFileSync(join(dir, file), 'utf8') : SUPPLIED[name] ?? (pkg.license === 'Apache-2.0' ? APACHE : 'No licence file in the package.');
+  notices.push(`\n=== ${name} ${pkg.version} (${pkg.license ?? 'licence not stated'}) ===\n${text}\n`);
+}
+if (!notices.some((n) => n.includes('Kazuhiko Arase'))) throw new Error('The licence notice for qrcode-generator is missing');
 const thirdParty = notices.join('');
 
 const sums = [];

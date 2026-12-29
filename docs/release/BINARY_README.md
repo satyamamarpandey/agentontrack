@@ -1,4 +1,4 @@
-# AgentOnTrack 1.0.0-rc.7 (release candidate, desktop preview, binaries only)
+# AgentOnTrack 1.0.0-rc.12 (release candidate, desktop preview, binaries only)
 
 AgentOnTrack is a free, local-first control layer for AI coding agents: goals, approvals, checks and a record, using each agent's own hooks and your own sign-in. No API key is needed. No AgentOnTrack account is required for local use. AgentOnTrack does not upload local project records by default. When you use Claude Code or Codex, information is processed by the selected AI provider. Optional cloud features are separately disclosed and remain experimental.
 
@@ -12,8 +12,8 @@ Install this exact version (the plain one-line commands install the latest non-p
 
 | System | Command |
 |---|---|
-| Linux, macOS | `curl -fsSL https://pandeysatyam.com/agentontrack/install.sh \| sh -s -- --version 1.0.0-rc.7` |
-| Windows (PowerShell) | `$env:AOT_VERSION = '1.0.0-rc.7'; irm https://pandeysatyam.com/agentontrack/install.ps1 \| iex` |
+| Linux, macOS | `curl -fsSL https://pandeysatyam.com/agentontrack/install.sh \| sh -s -- --version 1.0.0-rc.12` |
+| Windows (PowerShell) | `$env:AOT_VERSION = '1.0.0-rc.12'; irm https://pandeysatyam.com/agentontrack/install.ps1 \| iex` |
 
 Neither needs administrator rights. Supported: Linux x64 and arm64 (glibc, not Alpine), macOS x64 and arm64, Windows x64. The installer downloads the archive for your system from this release, checks it against `SHA256SUMS`, and refuses a mismatch.
 
@@ -31,6 +31,21 @@ AgentOnTrack never asks for, stores or sends your agent sign-ins.
 Runs start with API-key variables removed, so they use your subscription. A sign-in billed by use is refused unless you turn on paid API mode yourself.
 
 ## First run
+
+In 1.0.0-rc.12 and later:
+
+1. Install with the command above, naming that version.
+2. In a new terminal, type `agentontrack start`, pick your project folder and answer `y`.
+3. In the page that opens, click **Connect this computer** (choose **Allow** if your browser asks). Then click **Phone** (top right), **Open phone settings**, and **Link this computer to my account…**. Confirm with the code your terminal shows.
+4. Click **Phone** again and scan the QR code in that pop-up with your phone. On the phone, sign in, tap **Connect this phone**, then **They match: ask to connect**. On the computer, click **Phone**, **Manage phones**, then **Approve…**. The phone starts as **Look only**; you can choose to let it control instead.
+
+If something is different:
+
+- **macOS and Linux:** the link does not carry the code. Click **Open my workspace**, then **Check for AgentOnTrack**, and type the code your terminal shows.
+- **The website asks you to sign in:** sign in, then press Enter in the terminal for a new code.
+- **Safari:** open the local address your terminal prints. To link a phone you need the website, so use Chrome or Edge for that.
+
+In earlier versions:
 
 ```sh
 cd your-project

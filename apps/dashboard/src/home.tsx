@@ -18,6 +18,9 @@ type SessionList = { sessions: Session[] };
 /** Examples only: choosing one fills the box. Nothing is sent until the person presses Start. */
 const STARTERS = ['Explain how this project is organised', 'Find the cause of the failing test and fix it', 'Review my uncommitted changes and list problems', 'Write tests for the code I changed last'];
 
+/** With no project yet there are no sessions to load, which is not a fault to report. */
+export const recentNote = (failed: boolean, projects: number): string => (failed && projects > 0 ? 'Recent sessions are unavailable. Open the workspace to continue.' : 'Your tasks will appear here after you start a session.');
+
 export function Home({
   projects,
   selectedProject,
@@ -226,7 +229,7 @@ export function Home({
                 <small>{s.status ? STATUS_INFO[statusOf({ status: s.status })].label : 'Recorded'}</small>
               </button>
             </li>
-          ))}</ul> : <p className="muted small">{sessions.error ? 'Recent sessions are unavailable. Open the workspace to continue.' : 'Your tasks will appear here after you start a session.'}</p>}
+          ))}</ul> : <p className="muted small">{recentNote(!!sessions.error, projects.length)}</p>}
         </section>
       </div>
     </div>

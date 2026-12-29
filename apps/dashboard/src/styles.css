@@ -136,10 +136,10 @@ kbd { font: 500 10.5px/1 var(--font-mono); padding: 3px 5px; border: 1px solid v
 /* Forms. The field edge is drawn strongly enough to find (3:1) without help from a fill. */
 label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 500; }
 label.check { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--text); font-weight: 450; }
-input:not([type='checkbox']), textarea, select { background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: var(--r-2); padding: 5px 9px; font: inherit; font-size: 13px; width: 100%; min-height: 30px; }
-input:not([type='checkbox']):hover, textarea:hover, select:hover { border-color: var(--muted); }
-input:not([type='checkbox']):focus-visible, textarea:focus-visible, select:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
-input[type='checkbox'] { accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
+input:not([type='checkbox'], [type='radio']), textarea, select { background: var(--bg); color: var(--text); border: 1px solid var(--field); border-radius: var(--r-2); padding: 5px 9px; font: inherit; font-size: 13px; width: 100%; min-height: 30px; }
+input:not([type='checkbox'], [type='radio']):hover, textarea:hover, select:hover { border-color: var(--muted); }
+input:not([type='checkbox'], [type='radio']):focus-visible, textarea:focus-visible, select:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
+input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
 /* A label that carries a code to type back reads as one sentence, with its field underneath. */
 label:has(> code) { display: block; }
 label:has(> code) > input { display: block; margin-top: 6px; }

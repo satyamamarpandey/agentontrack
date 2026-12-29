@@ -7,7 +7,7 @@ export const metadata = { title: 'Install' };
 
 export default function Install() {
   return (
-    <Article title="Install AgentOnTrack" intro="For one user, with no administrator rights. The installer includes its own runtime, checks each file against the published checksum, and installs nothing if they differ. You also need an AI agent, installed and logged in separately: AgentOnTrack supervises one, it does not provide one.">
+    <Article title="Install AgentOnTrack">
       {INSTALL_GATED ? <InstallGate /> : <InstallSteps />}
     </Article>
   );

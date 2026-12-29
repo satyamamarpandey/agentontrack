@@ -7,6 +7,8 @@ import { BASE_PATH, loadAccounts, SIGNED_IN_FLAG } from '../../lib/accounts-conf
 import type { Access } from '../../lib/accounts';
 import { SignInPanel, type Api } from '../sign-in/panel';
 import { PhoneLinkCard } from '../phone-link-card';
+import { StartPath } from '../start-path';
+import { forgetInvite, inviteCode } from '../../lib/invite-code';
 
 type Stage =
   | { kind: 'loading' }
@@ -27,22 +29,37 @@ export function JoinScreen() {
   const [busy, setBusy] = useState(false);
   const [uid, setUid] = useState('');
 
+  const code = useRef('');
+
   const proceed = async (a: Api, user: User | null, access?: Access) => {
     if (!user) { setStage({ kind: 'sign-in' }); return; }
     setUid(user.uid);
     const acc = access ?? await a.access();
-    if (acc.member === 'active') { setStage({ kind: 'member' }); return; }
+    if (acc.member === 'active') { forgetInvite(localStorage); setStage({ kind: 'member' }); return; }
+    if (!code.current) { setStage({ kind: 'no-code' }); return; }
     if (!user.emailVerified) { setStage({ kind: 'verify', user, sent: false, note: '' }); return; }
     setStage({ kind: 'redeeming' });
-    try { await a.redeemInvite(codeFromAddress()); setStage({ kind: 'done' }); }
-    catch (e) { setStage({ kind: 'error', message: (e as Error).message, signedIn: true }); }
+    try { await a.redeemInvite(code.current); forgetInvite(localStorage); setStage({ kind: 'done' }); }
+    catch (e) {
+      // Another tab may have just used it: then this person is in.
+      if ((await a.access().catch(() => null))?.member === 'active') { forgetInvite(localStorage); setStage({ kind: 'member' }); return; }
+      // The kept code stays: a refusal can mean the wrong account, and the right one may still come back from its confirmation email.
+      setStage({ kind: 'error', message: (e as Error).message, signedIn: true });
+    }
   };
 
   useEffect(() => {
-    if (!codeFromAddress()) { setStage({ kind: 'no-code' }); return; }
+    code.current = inviteCode(codeFromAddress(), localStorage);
+    const signedIn = localStorage.getItem(SIGNED_IN_FLAG) === '1';
+    if (!signedIn) { setStage({ kind: code.current ? 'sign-in' : 'no-code' }); return; }
     if (!loadAccounts) return;
-    if (localStorage.getItem(SIGNED_IN_FLAG) !== '1') { setStage({ kind: 'sign-in' }); return; }
-    loadAccounts().then(async (a) => { setApi(a); await proceed(a, await a.currentUser()); }).catch((e) => setStage({ kind: 'error', message: (e as Error).message, signedIn: false }));
+    loadAccounts().then(async (a) => {
+      setApi(a);
+      const user = await a.currentUser();
+      if (!user && !code.current) { setStage({ kind: 'no-code' }); return; }
+      if (user && !user.emailVerified) await a.refreshVerified().catch(() => false); // just back from the confirmation email
+      await proceed(a, user);
+    }).catch((e) => setStage({ kind: 'error', message: (e as Error).message, signedIn: false }));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // One look at a time: clicking the button can also bring the window to the front, and the invitation must be used only once.
@@ -63,7 +80,7 @@ export function JoinScreen() {
   const card = (() => {
     switch (stage.kind) {
       case 'loading': return <p className="muted" role="status">One moment…</p>;
-      case 'no-code': return <div className="stack" data-testid="join-no-code"><h2>This link is incomplete</h2><p>An invitation link ends with a long code. Copy the whole link from the message you received and open it again. If you were not invited yet, you can <Link href="/early-access">apply for early access</Link>.</p></div>;
+      case 'no-code': return <div className="stack" data-testid="join-no-code"><h2>This link is incomplete</h2><p>An invitation link ends with a long code. Open the link in your invitation email again. If you were not invited yet, you can <Link href="/early-access">apply for early access</Link>.</p></div>;
       case 'sign-in': return <div className="stack"><h2>Use your invitation</h2><SignInPanel allowCreate next="join" intro="Sign in, or create your account, with the email address the invitation was sent to. The invitation works for that address only." onSignedIn={async (a, user, access) => { setApi(a); await proceed(a, user, access); }} /></div>;
       case 'verify': return (
         <div className="stack" data-testid="join-verify">
@@ -82,14 +99,9 @@ export function JoinScreen() {
         <div className="stack" data-testid="join-done">
           <p className="badge good" style={{ alignSelf: 'flex-start' }}><Icon name="check" size={14} />You are in</p>
           <h2>Welcome to the early access group.</h2>
-          <p>Your account is active. Five steps from here:</p>
-          <ol>
-            <li>Make sure an AI agent such as Claude Code or Codex is installed and logged in on your computer. AgentOnTrack supervises one; it does not provide one.</li>
-            <li><Link href="/install">Install the desktop preview</Link> with the command for your system on the install page. Downloading the ZIP by itself does not install it. No administrator rights are needed.</li>
-            <li>Run <code>agentontrack setup</code> in a project folder to connect your Claude Code or Codex, then <code>agentontrack dashboard --allow-public-site</code> to use the dashboard from this site.</li>
-            <li>Later, your phone: phone control is experimental and has not been tested with a physical phone. Your personal phone link is below and on <Link href="/account">your account page</Link>.</li>
-            <li>Tell the maintainer what you find on the <Link href="/feedback">feedback page</Link>: bugs, ideas, and what felt wrong.</li>
-          </ol>
+          <p>Your account is active. You need Claude Code or Codex installed and signed in on your computer. Then:</p>
+          <StartPath install={<>Copy the command on the <Link href="/install">install page</Link> and paste it into a terminal.</>} />
+          <p className="small muted">Phone control is experimental and has not been tested with a physical phone. Tell us what felt wrong on the <Link href="/feedback">feedback page</Link>.</p>
           {uid ? <PhoneLinkCard uid={uid} /> : null}
           <div className="row"><Link className="btn primary" href="/install">Install AgentOnTrack<Icon name="arrow-right" size={16} data-nudge="" /></Link><Link className="btn" href="/account">Your account</Link></div>
         </div>

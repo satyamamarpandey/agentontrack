@@ -27,3 +27,4 @@ export * from './attachments.js';
 export * from './sessions.js';
 export * from './envfile.js';
 export * from './pipeline.js';
+export * from './program-lookup.js';

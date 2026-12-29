@@ -145,7 +145,7 @@ test('setup: the computer is linked, and a phone is approved to CONTROL it, at t
   await expect(dpage.getByTestId('phone-pending')).toContainText(phoneFingerprint, { timeout: 30_000 });
   const approve = dpage.locator('[data-testid^=trust-]').first();
   did = ((await approve.getAttribute('data-testid')) ?? '').replace('trust-', '');
-  await dpage.locator(`select[name="level-${did}"]`).selectOption('control');
+  await dpage.locator(`input[name="level-${did}"][value="control"]`).check();
   await approve.click();
   await dialog.getByRole('button', { name: 'Confirm' }).click();
   await expect(dpage.getByTestId('phone-devices')).toContainText(phoneFingerprint.slice(0, 4), { timeout: 20_000 });

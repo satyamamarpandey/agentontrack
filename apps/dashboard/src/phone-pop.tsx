@@ -3,6 +3,7 @@ import { accountPage, accountsEnabled, linkBackend, signedInHere } from './accou
 import { phoneTag } from './phone-tag';
 import { get, isDemo } from './api';
 import { Icon } from './icons';
+import { QrCode } from './qr';
 
 /** The short address on the site: it forwards to the phone controller (`apps/web/app/m`). */
 export const PHONE_SHORT_URL = 'https://pandeysatyam.com/agentontrack/m';
@@ -29,6 +30,9 @@ function ShortLink({ url }: { url: string }) {
   );
 }
 
+/** The person's own link as a full address a phone can open: `accountPage()` alone is only a path. */
+export const personalPhoneUrl = (origin: string, account: string, tag: string): string => `${origin}${account.replace(/account\/$/, '')}m/#for/${tag}`;
+
 interface RemoteStatus { linked?: boolean; online?: boolean; degraded?: 'quota' | null; name?: string; devices?: { revokedAt?: string }[]; pending?: unknown[] }
 
 /** Top-right "Phone" button: the short address, whether this computer is linked, and the way to link it. Phone control is experimental and says so. */
@@ -43,7 +47,7 @@ export function PhoneButton({ onOpenSettings }: { onOpenSettings: () => void }) 
     if (!open || !enabled || !signedInHere()) return undefined;
     let live = true;
     void linkBackend().then((b) => b.whoAmI(b.config)).then((w) => (w ? phoneTag(w.uid) : null))
-      .then((tag) => { if (live && tag) setPersonal(`${accountPage().replace(/account\/$/, '')}m/#for/${tag}`); }).catch(() => undefined);
+      .then((tag) => { if (live && tag) setPersonal(personalPhoneUrl(location.origin, accountPage(), tag)); }).catch(() => undefined);
     return () => { live = false; };
   }, [open, enabled]);
 
@@ -81,6 +85,8 @@ export function PhoneButton({ onOpenSettings }: { onOpenSettings: () => void }) 
           <div className="stack" style={{ gap: 4 }}>
             <span className="small muted">{personal ? 'Your personal link. Open it on your phone:' : 'Open this on your phone:'}</span>
             <ShortLink url={personal ?? PHONE_SHORT_URL} />
+            <span className="small muted">Or point your phone&apos;s camera at this:</span>
+            <QrCode text={personal ?? PHONE_SHORT_URL} label="QR code of the phone address" />
           </div>
           {state === 'off' ? (
             <>
@@ -101,7 +107,7 @@ export function PhoneButton({ onOpenSettings }: { onOpenSettings: () => void }) 
                 <li>Approve the phone here. Until you do, it can do nothing.</li>
               </ol>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <button type="button" className="btn primary small" onClick={() => { setOpen(false); onOpenSettings(); }} data-testid="phone-settings">{state === 'unlinked' ? 'Set up phone access' : 'Manage phones'}</button>
+                <button type="button" className="btn primary small" onClick={() => { setOpen(false); onOpenSettings(); }} data-testid="phone-settings">{state === 'unlinked' ? 'Open phone settings' : 'Manage phones'}</button>
                 <a className="btn small" href={PHONE_LONG_URL} target="_blank" rel="noopener noreferrer" data-testid="phone-open">Open it here <Icon name="external" /></a>
               </div>
             </>

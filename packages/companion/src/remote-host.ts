@@ -196,7 +196,7 @@ export class RemoteHost {
     if (limited) out = { ok: false, code: 'rate-limited', message: 'This phone is sending requests too fast. Nothing was run. Wait a minute and try again.' };
     else if (typeof plain.action !== 'string' || plain.action.length > 60) out = { ok: false, code: 'malformed', message: 'The request names no action.' };
     else if (!isRead && !isControl) out = { ok: false, code: 'unknown-action', message: 'A phone cannot ask for that.' };
-    else if (isControl && device.level !== 'control') out = { ok: false, code: 'view-only', message: 'This phone was approved to look, not to control. Change that on the computer.' };
+    else if (isControl && device.level !== 'control') out = { ok: false, code: 'view-only', message: 'This phone can only look. On your computer, open Settings, Phone access, and press "Let it control" next to this phone.' };
     if (out) return { answer: await this.answer(device, env, out) };
     const action = plain.action as string;
     if (!NOT_BLOCKING.has(action)) return { answer: await this.answer(device, env, await this.perform(device, action, plain.params)) };

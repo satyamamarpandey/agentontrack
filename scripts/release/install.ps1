@@ -76,8 +76,11 @@ try {
   & (Join-Path $bin 'agentontrack.cmd') --version | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail 'installed, but the program did not start.' }
   Write-Host "AgentOnTrack $ver is installed in $app"
-  if ($env:AOT_NO_PATH -ne '1') { Write-Host 'Next, type: agentontrack start' }
-  else { Write-Host "Next, type: & '$($bin -replace "'", "''")\agentontrack.cmd' start" }
+  # `start` arrived in rc.12. The plain command can still install an older version, which has `setup`.
+  $next = if ($ver -match '^1\.0\.0-rc\.([1-9]|1[01])$') { 'setup' } else { 'start' }
+  $where = if ($next -eq 'setup') { 'in your project folder, ' } else { '' }
+  if ($env:AOT_NO_PATH -ne '1') { Write-Host "Next, ${where}type: agentontrack $next" }
+  else { Write-Host "Next, ${where}type: & '$($bin -replace "'", "''")\agentontrack.cmd' $next" }
 }
 finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

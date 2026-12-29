@@ -86,9 +86,14 @@ fi
 
 "$BIN/agentontrack" --version >/dev/null || fail "installed, but the program did not start."
 echo "AgentOnTrack $VER is installed in $APP"
+# `start` arrived in rc.12. The plain command can still install an older version, which has `setup`.
+case "$VER" in
+  1.0.0-rc.[1-9]|1.0.0-rc.1[01]) NEXT=setup; WHERE="in your project folder, " ;;
+  *) NEXT=start; WHERE="" ;;
+esac
 # A piped script cannot change the PATH of the shell that ran it.
-if [ "$ADD_PATH" != 1 ]; then echo "Next, run: \"$BIN/agentontrack\" start"
+if [ "$ADD_PATH" != 1 ]; then echo "Next, ${WHERE}run: \"$BIN/agentontrack\" $NEXT"
 else case ":$PATH:" in
-  *":$BIN:"*) echo "Next, run: agentontrack start" ;;
-  *) echo "Next, open a new terminal and run: agentontrack start" ;;
+  *":$BIN:"*) echo "Next, ${WHERE}run: agentontrack $NEXT" ;;
+  *) echo "Next, open a new terminal, then ${WHERE}run: agentontrack $NEXT" ;;
 esac; fi

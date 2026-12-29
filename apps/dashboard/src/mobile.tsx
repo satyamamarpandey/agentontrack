@@ -64,7 +64,7 @@ export function MobileApp() {
   if (state === 'out') return (
     <Shell title="AgentOnTrack">
       <div className="m-card stack">
-        <h2>Sign in to see your computers</h2><p className="m-note" data-testid="experimental-note">Experimental: tested against emulators only, not on a real Firebase project or phone.</p>
+        <h2>Sign in to see your computers</h2><p className="m-note" data-testid="experimental-note">Experimental: not tested with a physical phone.</p>
         <p>Use the same account you used on your computer. Signing in only shows you what is linked to it. Each computer asks you to approve this phone separately.</p>
         <a className="btn primary m-btn" href={`${accountPage()}?next=mobile`} data-testid="m-signin">Sign in</a>
       </div>

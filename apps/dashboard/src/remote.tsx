@@ -58,7 +58,7 @@ function PhoneLinkCard() {
       const prepared = await post('/api/remote/prepare');
       const b = await linkBackend();
       const info = await b.createComputerAccount(b.config, prepared);
-      ask({ title: 'Link this computer to your account', detail: <div className="stack small"><p>This lets a phone signed in to <b>{who && who !== 'loading' ? who.email ?? 'your account' : 'your account'}</b> ask this computer for things. Nothing is allowed yet: you approve each phone here, one by one, and a phone can never run a command, write code or create a project.</p><p>This computer&apos;s fingerprint: <code>{prepared.fingerprint}</code></p></div>, path: '/api/remote/link', body: info });
+      ask({ title: 'Link this computer to your account', detail: <div className="stack small"><p>This lets a phone signed in to <b>{who && who !== 'loading' ? who.email ?? 'your account' : 'your account'}</b> ask this computer for things. Nothing is allowed yet: you approve each phone here, one by one. A phone you let only look cannot start or change anything. A phone you let control can start agents, and those agents run commands and change files.</p><p>This computer&apos;s fingerprint: <code>{prepared.fingerprint}</code></p></div>, path: '/api/remote/link', body: info });
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   };
 
@@ -66,7 +66,7 @@ function PhoneLinkCard() {
     <section className="card stack" data-testid="phone-access">
       {dialog}
       <h2>Phone access <span className="badge muted" data-testid="experimental">experimental</span></h2>
-      <p className="muted small" data-testid="experimental-note">Experimental. Phone control has been tested against local emulators only, not against a real Firebase project or a physical phone. Do not rely on it to stop an agent.</p>
+      <p className="muted small" data-testid="experimental-note">Experimental. Phone control has not been tested with a physical phone. Do not rely on it to stop an agent.</p>
       <p className="muted small">Your phone can view the projects already on this computer, follow progress, stop a run and approve file changes while this computer is online. Linking a phone needs your account and an approval on this computer.</p>
       <p className="small" data-testid="phone-start">{s.allowMobileExecution ? 'Starting agents from a phone is on, for phones that may look and control.' : <>Starting agents from a phone is off. <button className="link" onClick={() => ask({ title: 'Let phones start agents', detail: <p className="small">A phone you allow to control will be able to start agents on this computer.</p>, path: '/api/settings/mobile-execution', body: { allow: true } })} data-testid="phone-start-on">Turn it on…</button></>}</p>
       <p><a className="btn" href="https://pandeysatyam.com/agentontrack/dashboard/?m=1" target="_blank" rel="noopener noreferrer" data-testid="phone-preview-url">Open phone controller (experimental)</a></p>

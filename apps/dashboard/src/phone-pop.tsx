@@ -112,7 +112,7 @@ export function PhoneButton({ onOpenSettings }: { onOpenSettings: () => void }) 
               </div>
             </>
           )}
-          <p className="muted small">Experimental: tested against emulators, not a physical phone. A phone can view, follow progress, stop a run and approve file changes; it never runs a command or writes code. Do not rely on it to stop an agent.</p>
+          <p className="muted small">Experimental: not tested with a physical phone. A phone has no terminal or code editor, but if you let it control, it can start agents, and they run commands and change files. Do not rely on it to stop an agent.</p>
         </div>
       ) : null}
     </div>
